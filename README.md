@@ -1,11 +1,11 @@
 # SecureStart
 
-A frontend-only business website concept for SecureStart, a cybersecurity consultancy for small businesses.
+A business website concept for SecureStart, a cybersecurity consultancy for small businesses.
 
 ## Project structure
 
 - `client/` — React 19 + Vite website and consultation-request demo.
-- `server/` — Reserved for a future Express and MongoDB backend; no server is implemented.
+- `server/` — Express API with MongoDB persistence and admin-only inbox management.
 
 ## Website pages
 
@@ -32,4 +32,4 @@ npm run build
 
 ## Consultation request demo
 
-Open **Request inbox** in the top navigation to create, read, update, and delete sample consultation requests. The demo uses browser local storage and is not connected to a database. Do not enter real or sensitive client information.
+The client is not connected to the API yet. Its **Request inbox** still uses browser local storage and sample data; it is a public demo, not the protected server inbox. Do not enter real or sensitive client information there. See [server/README.md](./server/README.md) to set up the separate API.
