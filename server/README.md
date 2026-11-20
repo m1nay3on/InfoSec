@@ -1,6 +1,6 @@
 # SecureStart API
 
-This Express API stores consultation requests and administrator accounts in MongoDB. It is intentionally separate from `../client`; the website remains a local-storage demo until it is explicitly integrated.
+This Express API stores consultation requests and administrator accounts in MongoDB. The React client in `../client` submits public requests and uses administrator JWT authentication for inbox management.
 
 ## Setup
 
@@ -64,4 +64,4 @@ Appointments require `scheduledAt` as a date-time string; optional fields are `d
 
 ## Validation
 
-Run the API's focused validation tests with `npm test`. No API endpoints are called by the client yet.
+Run the API's focused validation tests with `npm test`. The React client calls the public submission endpoint and authenticated inbox endpoints.

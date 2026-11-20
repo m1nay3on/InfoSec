@@ -1,6 +1,27 @@
 import React, { useEffect, useState } from "react";
 
-const STORAGE_KEY = "securestart-consultation-requests";
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:3000/api").replace(/\/$/, "");
+
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function normalizeRequest(request) {
+  return { ...request, id: request.id || request._id };
+}
+
+const STORAGE_KEY = "securestart-admin-token";
 
 const services = [
   {
@@ -23,29 +44,6 @@ const services = [
     title: "Incident readiness",
     description:
       "Prepare a calm, clear response plan before you need one, so everyone knows what to do when it matters.",
-  },
-];
-
-const initialRequests = [
-  {
-    id: "demo-1",
-    name: "Jordan Lee",
-    company: "Northstar Studio",
-    email: "jordan@example.com",
-    service: "Security assessment",
-    message: "We would like a practical review of our current setup.",
-    status: "New",
-    createdAt: "2026-10-28T10:00:00.000Z",
-  },
-  {
-    id: "demo-2",
-    name: "Avery Morgan",
-    company: "Fieldwork Co.",
-    email: "avery@example.com",
-    service: "Team awareness",
-    message: "Interested in a short session for our team.",
-    status: "Contacted",
-    createdAt: "2026-10-24T10:00:00.000Z",
   },
 ];
 
@@ -83,27 +81,10 @@ function Icon({ name, size = 20 }) {
   return <svg {...common}>{paths[name] || paths.shield}</svg>;
 }
 
-function getStoredRequests() {
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === null) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(initialRequests));
-      return initialRequests;
-    }
-
-    const parsed = JSON.parse(stored);
-    if (!Array.isArray(parsed)) {
-      throw new Error("Saved requests must be a list.");
-    }
-    return parsed;
-  } catch (error) {
-    console.error("Could not load consultation requests from local storage.", error);
-    return initialRequests;
-  }
-}
-
 function App() {
-  const [requests, setRequests] = useState(getStoredRequests);
+  const [requests, setRequests] = useState([]);
+  const [loadingRequests, setLoadingRequests] = useState(false);
+  const [adminToken, setAdminToken] = useState(() => window.sessionStorage.getItem(STORAGE_KEY) || "");
   const [route, setRoute] = useState(() => {
     if (window.location.pathname === "/how-it-works") {
       window.history.replaceState({}, "", "/services");
@@ -142,13 +123,27 @@ function App() {
   }, [route]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
-    } catch (error) {
-      console.error("Could not save consultation requests to local storage.", error);
-      setNotice("Your changes could not be saved in this browser.");
+    async function fetchRequests() {
+      setLoadingRequests(true);
+      try {
+        const data = await apiFetch("/requests", {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        setRequests((data.requests || []).map(normalizeRequest));
+      } catch (error) {
+        if (error.status === 401) {
+          window.sessionStorage.removeItem(STORAGE_KEY);
+          setAdminToken("");
+        }
+        setNotice(error.message);
+      } finally {
+        setLoadingRequests(false);
+      }
     }
-  }, [requests]);
+
+    if (adminToken) fetchRequests();
+    else setRequests([]);
+  }, [adminToken]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -162,56 +157,74 @@ function App() {
     setMobileMenuOpen(false);
   }
 
-  function saveRequest(values) {
-    if (editingRequest) {
-      setRequests((current) =>
-        current.map((request) =>
-          request.id === editingRequest.id ? { ...request, ...values } : request,
-        ),
-      );
-      setNotice("Request updated.");
-    } else {
-      setRequests((current) => [
-        { ...values, id: crypto.randomUUID(), status: "New", createdAt: new Date().toISOString() },
-        ...current,
-      ]);
-      setNotice("Thanks! Your request has been received.");
+  async function saveRequest(values) {
+    try {
+      if (editingRequest) {
+        if (!adminToken) throw new Error("Sign in before editing requests.");
+        const data = await apiFetch(`/requests/${editingRequest.id}`, {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify(values),
+        });
+        const updated = normalizeRequest(data.request);
+        setRequests((current) => current.map((request) => request.id === updated.id ? updated : request));
+        setNotice("Request updated.");
+      } else {
+        const data = await apiFetch("/requests", {
+          method: "POST",
+          body: JSON.stringify(values),
+        });
+        setRequests((current) => [normalizeRequest(data.request), ...current]);
+        setNotice("Thanks! Your request has been received.");
+      }
+      setFormOpen(false);
+      setEditingRequest(null);
+    } catch (error) {
+      setNotice(error.message);
     }
-    setFormOpen(false);
-    setEditingRequest(null);
   }
 
-  function updateStatus(id, status) {
-    setRequests((current) =>
-      current.map((request) => (request.id === id ? { ...request, status } : request)),
-    );
-    setNotice("Request status updated.");
+  async function updateStatus(id, status) {
+    try {
+      const data = await apiFetch(`/requests/${id}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ status }),
+      });
+      const updated = normalizeRequest(data.request);
+      setRequests((current) => current.map((request) => request.id === id ? updated : request));
+      setNotice("Request status updated.");
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
 
-  function deleteRequest(id) {
+  async function deleteRequest(id) {
     if (!window.confirm("Delete this consultation request? This cannot be undone.")) return;
-    setRequests((current) => current.filter((request) => request.id !== id));
-    setNotice("Request deleted.");
+    try {
+      await apiFetch(`/requests/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      setRequests((current) => current.filter((request) => request.id !== id));
+      setNotice("Request deleted.");
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
 
-  function navigate(event, path) {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
-    event.preventDefault();
-    if (path !== route) {
-      window.history.pushState({}, "", path);
-      setRoute(path);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-    setMobileMenuOpen(false);
+  async function login(email, password) {
+    const data = await apiFetch("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    window.sessionStorage.setItem(STORAGE_KEY, data.token);
+    setAdminToken(data.token);
+  }
+
+  function logout() {
+    window.sessionStorage.removeItem(STORAGE_KEY);
+    setAdminToken("");
   }
 
   const isRequestsPage = route === "/requests";
@@ -226,6 +239,10 @@ function App() {
         onEdit={openForm}
         onDelete={deleteRequest}
         onStatusChange={updateStatus}
+        loading={loadingRequests}
+        authenticated={Boolean(adminToken)}
+        onLogin={login}
+        onLogout={logout}
       />
     ),
   }[route];
@@ -440,9 +457,23 @@ function NotFoundPage({ onNavigate }) {
   );
 }
 
-function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) {
+function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange, loading, authenticated, onLogin, onLogout }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All requests");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+
+  async function handleLogin(event) {
+    event.preventDefault();
+    setLoginError("");
+    try {
+      await onLogin(email, password);
+    } catch (error) {
+      setLoginError(error.message);
+    }
+  }
+
   const filteredRequests = requests.filter((request) => {
     const matchesStatus = statusFilter === "All requests" || request.status === statusFilter;
     const searchText = `${request.name} ${request.company} ${request.email} ${request.service}`.toLowerCase();
@@ -458,7 +489,7 @@ function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) 
         <div className="dashboard-breadcrumb"><span>Workspace</span><span>/</span><b>Consultation requests</b></div>
         <div className="dashboard-heading">
           <div><h1>Request inbox</h1><p>Keep track of people looking for a little more peace of mind.</p></div>
-          <button className="button button-green" onClick={onCreate}><Icon name="plus" size={17} /> Add a request</button>
+          <button className="button button-green" onClick={authenticated ? onLogout : onCreate}>{authenticated ? "Sign out" : "Add a request"}</button>
         </div>
         <div className="stats-grid">
           <StatCard label="Total requests" value={requests.length} icon="people" tone="green" />
@@ -472,7 +503,9 @@ function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) 
             <label className="search-box"><Icon name="chart" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search people or companies" aria-label="Search requests" /></label>
             <label className="filter-select"><span className="sr-only">Filter by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All requests</option><option>New</option><option>Contacted</option><option>Scheduled</option></select></label>
           </div>
-          {filteredRequests.length > 0 ? (
+          {loading ? (
+            <div className="loading-state"><Icon name="clock" size={24} /><span>Loading requests...</span></div>
+          ) : filteredRequests.length > 0 ? (
             <div className="request-table-wrap">
               <table className="request-table">
                 <thead><tr><th>Contact</th><th>Service</th><th>Received</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
@@ -493,8 +526,26 @@ function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) 
             <div className="empty-state"><span className="empty-icon"><Icon name="mail" size={24} /></span><h3>{requests.length ? "No requests match your search" : "Your inbox is ready"}</h3><p>{requests.length ? "Try a different search or status filter." : "New consultation requests will show up here. Add one to get started."}</p>{!requests.length && <button className="button button-green" onClick={onCreate}><Icon name="plus" size={17} /> Add your first request</button>}</div>
           )}
         </section>
-        <div className="dashboard-footnote"><Icon name="lock" size={15} /> Demo data is saved in this browser only. Connect a backend before using real client information.</div>
+        <div className="dashboard-footnote"><Icon name="lock" size={15} /> Requests are stored securely by the API. Administrator sign-in is required for inbox changes.</div>
       </div>
+      {!authenticated && (
+        <div className="admin-login-panel">
+          <h2>Admin sign-in</h2>
+          <form className="admin-login-form" onSubmit={handleLogin}>
+            <div className="form-row">
+              <label>Email address
+                <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" required />
+              </label>
+              <label>Password
+                <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="••••••••" required />
+              </label>
+            </div>
+            {loginError && <p className="form-error" role="alert">{loginError}</p>}
+            <button className="button button-green" type="submit">Sign in <Icon name="arrow" size={17} /></button>
+          </form>
+          <p className="admin-login-note">Admin access is required to view and manage requests.</p>
+        </div>
+      )}
     </main>
   );
 }

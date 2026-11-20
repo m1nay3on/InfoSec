@@ -30,6 +30,20 @@ To create a production build:
 npm run build
 ```
 
-## Consultation request demo
+## Consultation requests
 
-The client is not connected to the API yet. Its **Request inbox** still uses browser local storage and sample data; it is a public demo, not the protected server inbox. Do not enter real or sensitive client information there. See [server/README.md](./server/README.md) to set up the separate API.
+The website submits consultation requests through the API. The public form writes to MongoDB, while the protected **Request inbox** requires an administrator sign-in. See [server/README.md](./server/README.md) to configure the API.
+
+## Connect the frontend and backend
+
+The client submits consultation requests to `POST /api/requests`. The Request inbox uses `GET /api/requests` and requires an administrator JWT for listing, editing, status changes, and deletion.
+
+1. Configure and start MongoDB plus the API from `server/` as described in [server/README.md](./server/README.md).
+2. Start the client from `client/` with `npm run dev`.
+3. Open `http://localhost:5173/requests` and sign in with an administrator account created by `npm run create-admin -- admin@example.com`.
+
+The client uses `VITE_API_URL` when set; otherwise it defaults to `http://localhost:3000/api`. You can set it in `client/.env.local`:
+
+```text
+VITE_API_URL=http://localhost:3000/api
+```
