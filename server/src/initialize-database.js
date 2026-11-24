@@ -2,6 +2,7 @@ import Admin from "./models/Admin.js";
 import Appointment from "./models/Appointment.js";
 import ConsultationRequest from "./models/ConsultationRequest.js";
 import FollowUpNote from "./models/FollowUpNote.js";
+import Quote from "./models/Quote.js";
 import User from "./models/User.js";
 import { findOrCreateUser } from "./services/users.js";
 
@@ -12,6 +13,7 @@ export async function initializeDatabase() {
     ConsultationRequest.init(),
     Appointment.init(),
     FollowUpNote.init(),
+    Quote.init(),
   ]);
   await linkRequestsToUsers();
 }

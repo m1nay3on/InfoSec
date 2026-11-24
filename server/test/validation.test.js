@@ -36,7 +36,7 @@ test("allows only supported non-empty partial updates", () => {
 
 test("validates appointment scheduling fields and partial updates", () => {
   const input = {
-    scheduledAt: "2026-12-01T10:00:00.000Z",
+    scheduledAt: "2099-12-01T01:00:00.000Z",
     durationMinutes: 45,
     meetingLink: "https://meet.example.com/room",
   };
@@ -49,6 +49,15 @@ test("validates appointment scheduling fields and partial updates", () => {
   });
   assert.match(validateAppointment({ ...input, durationMinutes: 10 }).error, /durationMinutes/);
   assert.match(validateAppointment({ ...input, meetingLink: "javascript:alert(1)" }).error, /meetingLink/);
+});
+
+test("validates client appointment times in Asia/Manila office hours", () => {
+  const atThreePm = "2099-12-01T07:00:00.000Z";
+  assert.equal(validateAppointment({ scheduledAt: atThreePm }, { officeHours: true }).value.scheduledAt.toISOString(), atThreePm);
+  assert.match(validateAppointment({ scheduledAt: "2099-12-06T01:00:00.000Z" }, { officeHours: true }).error, /Monday through Saturday/);
+  assert.match(validateAppointment({ scheduledAt: "2099-12-01T08:00:00.000Z" }, { officeHours: true }).error, /9:00 AM to 3:00 PM/);
+  assert.match(validateAppointment({ scheduledAt: "2099-12-01T07:00:00.000Z", durationMinutes: 90 }, { officeHours: true }).error, /9:00 AM to 3:00 PM/);
+  assert.match(validateAppointment({ scheduledAt: "2000-12-01T01:00:00.000Z" }, { officeHours: true }).error, /future/);
 });
 
 test("validates follow-up note content and rejects extra fields", () => {

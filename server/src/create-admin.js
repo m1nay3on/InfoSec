@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { getConfig } from "./config.js";
 import Admin from "./models/Admin.js";
+import User from "./models/User.js";
 
 const email = process.argv[2]?.trim().toLowerCase();
 if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -20,8 +21,8 @@ try {
 
   const config = getConfig();
   await mongoose.connect(config.mongoUri);
-  if (await Admin.exists({ email })) {
-    throw new Error(`An admin account already exists for ${email}.`);
+  if (await Admin.exists({ email }) || await User.exists({ email })) {
+    throw new Error(`An account already exists for ${email}.`);
   }
   const passwordHash = await bcrypt.hash(password, 12);
   await Admin.create({ email, passwordHash });

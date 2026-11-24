@@ -8,6 +8,7 @@
     "dev": "node --watch src/index.js",
     "db:init": "node src/init-database.js",
     "db:seed": "node src/seed-database.js",
+    "create-sample-accounts": "node src/create-sample-accounts.js",
     "create-admin": "node src/create-admin.js",
     "test": "node --test"
   },

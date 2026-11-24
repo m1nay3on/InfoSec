@@ -14,12 +14,16 @@ test("inbox listing and mutations require an admin token", async (context) => {
 
   const responses = await Promise.all([
     fetch(`${origin}/api/requests`),
+    fetch(`${origin}/api/requests/mine`),
+    fetch(`${origin}/api/requests/client`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
     fetch(`${origin}/api/requests/123`, { method: "PATCH", body: "{}" }),
     fetch(`${origin}/api/requests/123`, { method: "DELETE" }),
     fetch(`${origin}/api/requests/123/appointments`),
     fetch(`${origin}/api/requests/123/appointments`, { method: "POST", body: "{}" }),
     fetch(`${origin}/api/requests/123/appointments/456`, { method: "PATCH", body: "{}" }),
     fetch(`${origin}/api/requests/123/appointments/456`, { method: "DELETE" }),
+    fetch(`${origin}/api/requests/123/quotes`),
+    fetch(`${origin}/api/requests/123/quotes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
     fetch(`${origin}/api/requests/123/follow-up-notes`),
     fetch(`${origin}/api/requests/123/follow-up-notes`, { method: "POST", body: "{}" }),
   ]);

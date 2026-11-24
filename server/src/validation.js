@@ -4,6 +4,40 @@ import { APPOINTMENT_STATUSES } from "./models/Appointment.js";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REQUEST_FIELDS = ["name", "company", "email", "service", "message"];
 const APPOINTMENT_FIELDS = ["scheduledAt", "durationMinutes", "status", "location", "meetingLink"];
+const OFFICE_TIME_ZONE = "Asia/Manila";
+
+export function validateOfficeHours(scheduledAt, durationMinutes = 60) {
+  const date = scheduledAt instanceof Date ? scheduledAt : new Date(scheduledAt);
+  if (!Number.isFinite(date.getTime())) {
+    return { error: "scheduledAt must be a valid date and time." };
+  }
+  if (date.getTime() <= Date.now()) {
+    return { error: "Appointment times must be in the future." };
+  }
+
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: OFFICE_TIME_ZONE,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  const hour = Number(values.hour);
+  const minute = Number(values.minute);
+  const weekday = values.weekday;
+  const startMinute = hour * 60 + minute;
+  const closeMinute = 16 * 60;
+
+  if (weekday === "Sun") {
+    return { error: "Appointments are only available Monday through Saturday (Asia/Manila)." };
+  }
+  if (minute !== 0 || hour < 9 || startMinute + durationMinutes > closeMinute) {
+    return { error: "Choose an hourly appointment from 9:00 AM to 3:00 PM, Monday through Saturday (Asia/Manila)." };
+  }
+
+  return { value: date };
+}
 
 function isHttpUrl(value) {
   try {
@@ -66,7 +100,7 @@ export function validateRequest(input, { partial = false } = {}) {
   return { value: result };
 }
 
-export function validateAppointment(input, { partial = false } = {}) {
+export function validateAppointment(input, { partial = false, officeHours = false } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { error: "Request body must be an object." };
   }
@@ -90,7 +124,13 @@ export function validateAppointment(input, { partial = false } = {}) {
       if (typeof value !== "string" || !value.trim() || !Number.isFinite(Date.parse(value))) {
         return { error: "scheduledAt must be a valid date and time." };
       }
-      result.scheduledAt = new Date(value);
+      if (officeHours) {
+        const officeValidation = validateOfficeHours(value, input.durationMinutes ?? 60);
+        if (officeValidation.error) return officeValidation;
+        result.scheduledAt = officeValidation.value;
+      } else {
+        result.scheduledAt = new Date(value);
+      }
     } else if (field === "durationMinutes") {
       if (!Number.isInteger(value) || value < 15 || value > 480) {
         return { error: "durationMinutes must be an integer between 15 and 480." };
