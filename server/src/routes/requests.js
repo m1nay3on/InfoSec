@@ -7,6 +7,7 @@ import Quote from "../models/Quote.js";
 import { requireAdmin } from "../middleware/admin-auth.js";
 import { findOrCreateUser } from "../services/users.js";
 import { validateAppointment, validateRequest } from "../validation.js";
+import { hasScheduledAppointmentConflict } from "../services/appointment-availability.js";
 import { requireClient } from "../middleware/client-auth.js";
 import appointmentsRouter from "./appointments.js";
 import followUpNotesRouter from "./follow-up-notes.js";
@@ -72,20 +73,7 @@ router.post("/client", submissionLimit, requireClient, async (req, res, next) =>
 
   try {
     const start = appointmentValidation.value.scheduledAt;
-    const end = new Date(start.getTime() + 60 * 60 * 1000);
-    const possibleConflicts = await Appointment.find({
-      status: "Scheduled",
-      scheduledAt: {
-        $gte: new Date(start.getTime() - 8 * 60 * 60 * 1000),
-        $lt: end,
-      },
-    }).select("scheduledAt durationMinutes");
-    const hasConflict = possibleConflicts.some((appointment) => {
-      const existingStart = appointment.scheduledAt.getTime();
-      const existingEnd = existingStart + appointment.durationMinutes * 60 * 1000;
-      return existingStart < end.getTime() && existingEnd > start.getTime();
-    });
-    if (hasConflict) {
+    if (await hasScheduledAppointmentConflict(Appointment, start, 60)) {
       return res.status(409).json({ error: "That appointment time is already booked. Please choose another time." });
     }
 
@@ -109,6 +97,9 @@ router.post("/client", submissionLimit, requireClient, async (req, res, next) =>
         } catch (cleanupError) {
           return next(cleanupError);
         }
+      }
+      if (error.code === 11000) {
+        return res.status(409).json({ error: "That appointment time was just booked. Please choose another time." });
       }
       return next(error);
     }

@@ -1,13 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { CHECKLIST_ITEMS, RATE_CARD, getChecklistPriority, recommendQuoteItems } from "../../shared/quote-catalog.mjs";
 
-const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:3000/api").replace(/\/$/, "");
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:3001/api").replace(/\/$/, "");
 const OFFICE_TIME_ZONE = "Asia/Manila";
-const APPOINTMENT_TIMES = Array.from({ length: 7 }, (_, index) => {
-  const hour = index + 9;
-  return `${String(hour).padStart(2, "0")}:00`;
-});
-
 function getOfficeToday() {
   const dateParts = new Intl.DateTimeFormat("en-CA", {
     timeZone: OFFICE_TIME_ZONE,
@@ -395,6 +390,7 @@ function App() {
       setEditingRequest(null);
     } catch (error) {
       setNotice(error.message);
+      throw error;
     }
   }
 
@@ -829,18 +825,44 @@ function NotFoundPage({ onNavigate }) {
 
 function AuthPage({ onLogin, onClientRegister }) {
   const [mode, setMode] = useState("signin");
-  const [form, setForm] = useState({ name: "", company: "", email: "", password: "" });
+  const [form, setForm] = useState({ name: "", company: "", email: "", password: "", confirmPassword: "" });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const isRegistering = mode === "signup";
+  const passwordHasNumber = /\d/.test(form.password);
+  const passwordHasSymbol = /[\p{P}\p{S}]/u.test(form.password);
+  const passwordLongEnough = form.password.length >= 12;
+  const passwordWithinByteLimit = new TextEncoder().encode(form.password).length <= 72;
+  const passwordIsStrong = passwordLongEnough && passwordHasNumber && passwordHasSymbol && passwordWithinByteLimit;
+  const passwordStrength = !form.password
+    ? "Not set"
+    : !passwordWithinByteLimit
+      ? "Too long"
+      : passwordIsStrong
+        ? "Strong"
+        : passwordLongEnough || passwordHasNumber || passwordHasSymbol
+          ? "Getting there"
+          : "Needs work";
+  const passwordStrengthScore = (passwordLongEnough ? 1 : 0) +
+    (passwordHasNumber ? 1 : 0) + (passwordHasSymbol ? 1 : 0) +
+    (form.password.length >= 16 ? 1 : 0);
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
+    if (isRegistering && !passwordIsStrong) {
+      setError("Use at least 12 characters, including a number and a symbol, and no more than 72 UTF-8 bytes.");
+      return;
+    }
+    if (isRegistering && form.password !== form.confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
     setSubmitting(true);
     try {
       if (isRegistering) {
-        await onClientRegister(form);
+        const { confirmPassword, ...registrationFields } = form;
+        await onClientRegister(registrationFields);
       } else {
         await onLogin(form.email, form.password);
       }
@@ -872,8 +894,22 @@ function AuthPage({ onLogin, onClientRegister }) {
               </>
             )}
             <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /></label>
-            <label>Password<input type="password" autoComplete={isRegistering ? "new-password" : "current-password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required minLength={isRegistering ? 12 : undefined} /></label>
-            {isRegistering && <p className="auth-password-note">Use at least 12 characters.</p>}
+            <label>Password<input id="signup-password" type="password" autoComplete={isRegistering ? "new-password" : "current-password"} value={form.password} onChange={(event) => { setError(""); setForm({ ...form, password: event.target.value }); }} required minLength={isRegistering ? 12 : undefined} aria-describedby={isRegistering ? "password-strength-guidance" : undefined} /></label>
+            {isRegistering && (
+              <div className="auth-password-strength" id="password-strength-guidance">
+                <div className="auth-password-strength-heading"><span>Password strength</span><strong>{passwordStrength}</strong></div>
+                <progress max="4" value={passwordStrengthScore} aria-label={`Password strength: ${passwordStrength}`} />
+                <p>Use at least 12 characters, including a number and a symbol, and no more than 72 UTF-8 bytes.</p>
+              </div>
+            )}
+            {isRegistering && (
+              <label>Confirm password<input type="password" autoComplete="new-password" value={form.confirmPassword} onChange={(event) => { setError(""); setForm({ ...form, confirmPassword: event.target.value }); }} required aria-describedby="password-match-guidance" /></label>
+            )}
+            {isRegistering && (
+              <p className={`auth-password-match${form.password === form.confirmPassword ? " is-matching" : ""}`} id="password-match-guidance" aria-live="polite">
+                {!form.confirmPassword ? "Type your password again to confirm it." : form.password === form.confirmPassword ? "Your passwords match." : "These passwords don’t match yet."}
+              </p>
+            )}
             {error && <p className="form-error" role="alert">{error}</p>}
             <button className="button button-green auth-submit" type="submit" disabled={submitting}>
               {submitting ? "Please wait..." : isRegistering ? "Create client account" : "Sign in"}
@@ -949,6 +985,50 @@ function RequestQuoteSummary({ quote, onRespond, onDownload }) {
 }
 
 function ClientRequestsPage({ requests, quotes, loading, loadingQuotes, onCreate, onRespond, onDownload }) {
+  const [activeTab, setActiveTab] = useState("booked");
+  const requestsByTab = { booked: [], quoted: [], done: [] };
+
+  for (const request of requests) {
+    const requestQuotes = quotes
+      .filter((quote) => String(quote.requestId) === String(request.id))
+      .sort((left, right) => new Date(right.sentAt || right.quoteDate) - new Date(left.sentAt || left.quoteDate));
+    const latestQuote = requestQuotes[0];
+    const hasScheduledAppointment = request.appointments?.some((appointment) => appointment.status === "Scheduled");
+    const hasFinalAppointment = request.appointments?.some((appointment) => (
+      ["Completed", "Cancelled", "No-show"].includes(appointment.status)
+    ));
+    const finalizedRequest = ["Completed", "Done", "Closed", "Finalized"].includes(request.status);
+
+    if (latestQuote?.status === "Sent") {
+      requestsByTab.quoted.push(request);
+    } else if (hasFinalAppointment && !hasScheduledAppointment || finalizedRequest || ["Accepted", "Declined", "Expired"].includes(latestQuote?.status)) {
+      requestsByTab.done.push(request);
+    } else {
+      requestsByTab.booked.push(request);
+    }
+  }
+
+  const tabs = [
+    { id: "booked", label: "Booked" },
+    { id: "quoted", label: "Quoted" },
+    { id: "done", label: "Done" },
+  ];
+  const visibleRequests = requestsByTab[activeTab];
+
+  function handleTabKeyDown(event, index) {
+    let nextIndex = index;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index + tabs.length - 1) % tabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabs.length - 1;
+    else return;
+
+    event.preventDefault();
+    const nextTab = event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[nextIndex];
+    nextTab.focus();
+    nextTab.click();
+  }
+
   return (
     <main className="client-requests-page">
       <div className="requests-container">
@@ -959,45 +1039,86 @@ function ClientRequestsPage({ requests, quotes, loading, loadingQuotes, onCreate
         </div>
         {loading ? (
           <div className="client-requests-empty">Loading your requests...</div>
-        ) : requests.length ? (
-          <div className="client-request-list">
-            {requests.map((request) => {
-              const appointment = request.appointments?.[0];
-              const requestQuotes = quotes.filter((quote) => String(quote.requestId) === String(request.id));
-              return (
-                <article className="client-request-card" key={request.id}>
-                  <div className="client-request-heading">
-                    <div><span className="client-request-service">{request.service}</span><h2>{request.company}</h2></div>
-                    <span className={`client-request-status status-${request.status.toLowerCase()}`}>{request.status}</span>
-                  </div>
-                  <div className="client-request-details">
-                    <div><span>Contact</span><strong>{request.name}</strong><small>{request.email}</small></div>
-                    <div><span>Submitted</span><strong>{formatOfficeDateTime(request.createdAt)}</strong></div>
-                    <div><span>Appointment</span><strong>{appointment ? formatOfficeDateTime(appointment.scheduledAt) : "Not scheduled"}</strong><small>{appointment ? `${appointment.status} · ${appointment.durationMinutes} minutes` : "We will contact you about scheduling."}</small></div>
-                  </div>
-                  <div className="client-request-message">
-                    <span>Request details</span>
-                    <p>{request.message || "No additional details provided."}</p>
-                  </div>
-                  {!loadingQuotes && requestQuotes.map((quote) => (
-                    <RequestQuoteSummary
-                      key={quote.id}
-                      quote={quote}
-                      onRespond={onRespond}
-                      onDownload={onDownload}
-                    />
-                  ))}
-                </article>
-              );
-            })}
-          </div>
         ) : (
-          <div className="client-requests-empty">
-            <span className="empty-icon"><Icon name="mail" size={24} /></span>
-            <h2>No requests yet</h2>
-            <p>Your consultation requests and appointments will appear here.</p>
-            <button className="button button-green" onClick={onCreate}>Request a consultation <Icon name="arrow" size={17} /></button>
-          </div>
+          <>
+            <div className="client-request-tabs" role="tablist" aria-label="Filter my requests">
+              {tabs.map((tab, index) => (
+                <button
+                  key={tab.id}
+                  id={`my-requests-tab-${tab.id}`}
+                  className="client-request-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
+                  aria-controls="my-requests-tab-panel"
+                  aria-label={`${tab.label}, ${requestsByTab[tab.id].length} requests`}
+                  tabIndex={activeTab === tab.id ? 0 : -1}
+                  onClick={() => setActiveTab(tab.id)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                >
+                  <span>{tab.label}</span>
+                  <span className="client-request-tab-count" aria-hidden="true">{requestsByTab[tab.id].length}</span>
+                </button>
+              ))}
+            </div>
+            <div
+              className="client-request-tab-panel"
+              id="my-requests-tab-panel"
+              role="tabpanel"
+              aria-labelledby={`my-requests-tab-${activeTab}`}
+              tabIndex={0}
+            >
+              {loadingQuotes ? (
+                <div className="client-requests-empty" role="status">Loading your quotes...</div>
+              ) : !requests.length && activeTab === "booked" ? (
+                <div className="client-requests-empty">
+                  <span className="empty-icon"><Icon name="mail" size={24} /></span>
+                  <h2>No requests yet</h2>
+                  <p>Your consultation requests and appointments will appear here.</p>
+                  <button className="button button-green" onClick={onCreate}>Request a consultation <Icon name="arrow" size={17} /></button>
+                </div>
+              ) : visibleRequests.length ? (
+                <div className="client-request-list">
+                  {visibleRequests.map((request) => {
+                    const appointment = request.appointments?.[0];
+                    const requestQuotes = quotes.filter((quote) => String(quote.requestId) === String(request.id));
+                    return (
+                      <article className="client-request-card" key={request.id}>
+                        <div className="client-request-heading">
+                          <div><span className="client-request-service">{request.service}</span><h2>{request.company}</h2></div>
+                          <span className={`client-request-status status-${request.status.toLowerCase()}`}>{request.status}</span>
+                        </div>
+                        <div className="client-request-details">
+                          <div><span>Contact</span><strong>{request.name}</strong><small>{request.email}</small></div>
+                          <div><span>Submitted</span><strong>{formatOfficeDateTime(request.createdAt)}</strong></div>
+                          <div><span>Appointment</span><strong>{appointment ? formatOfficeDateTime(appointment.scheduledAt) : "Not scheduled"}</strong><small>{appointment ? `${appointment.status} · ${appointment.durationMinutes} minutes` : "We will contact you about scheduling."}</small></div>
+                        </div>
+                        <div className="client-request-message">
+                          <span>Request details</span>
+                          <p>{request.message || "No additional details provided."}</p>
+                        </div>
+                        {requestQuotes.map((quote) => (
+                          <RequestQuoteSummary
+                            key={quote.id}
+                            quote={quote}
+                            onRespond={onRespond}
+                            onDownload={onDownload}
+                          />
+                        ))}
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="client-requests-empty">
+                  <span className="empty-icon"><Icon name="mail" size={24} /></span>
+                  <h2>{activeTab === "booked" ? "No booked requests" : activeTab === "quoted" ? "No quotes awaiting approval" : "No completed requests"}</h2>
+                  <p>{activeTab === "booked" ? "New and scheduled requests will appear here." : activeTab === "quoted" ? "Requests with quotes waiting for your response will appear here." : "Completed or finalized requests will appear here."}</p>
+                  {activeTab === "booked" && <button className="button button-green" onClick={onCreate}>Request a consultation <Icon name="arrow" size={17} /></button>}
+                </div>
+              )}
+            </div>
+          </>
         )}
       </div>
     </main>
@@ -1078,12 +1199,46 @@ function RequestModal({ request, client, onClose, onSave }) {
     service: request?.service || "Security assessment",
     message: request?.message || "",
     scheduledDate: getOfficeToday(),
-    scheduledTime: "09:00",
+    scheduledTime: "",
   });
   const [error, setError] = useState("");
+  const [availableSlots, setAvailableSlots] = useState([]);
+  const [loadingAvailability, setLoadingAvailability] = useState(false);
+  const [availabilityMessage, setAvailabilityMessage] = useState("");
   const isClientBooking = Boolean(client && !request);
 
-  function handleSubmit(event) {
+  useEffect(() => {
+    if (!isClientBooking || !form.scheduledDate) return undefined;
+    let active = true;
+    setLoadingAvailability(true);
+    setAvailabilityMessage("");
+
+    apiFetch(`/appointments/availability?date=${encodeURIComponent(form.scheduledDate)}`)
+      .then((data) => {
+        if (!active) return;
+        const slots = data.slots || [];
+        setAvailableSlots(slots);
+        setAvailabilityMessage(data.message || (slots.some((slot) => slot.available)
+          ? ""
+          : "No appointment times are available on this date."));
+        setForm((current) => {
+          if (slots.some((slot) => slot.time === current.scheduledTime && slot.available)) return current;
+          return { ...current, scheduledTime: slots.find((slot) => slot.available)?.time || "" };
+        });
+      })
+      .catch((availabilityError) => {
+        if (!active) return;
+        setAvailableSlots([]);
+        setAvailabilityMessage(availabilityError.message);
+      })
+      .finally(() => {
+        if (active) setLoadingAvailability(false);
+      });
+
+    return () => { active = false; };
+  }, [isClientBooking, form.scheduledDate]);
+
+  async function handleSubmit(event) {
     event.preventDefault();
     if (!form.name.trim() || !form.company.trim() || !form.email.trim()) {
       setError("Please complete your name, company, and email.");
@@ -1098,6 +1253,14 @@ function RequestModal({ request, client, onClose, onSave }) {
         setError("Appointments are available Monday through Saturday only.");
         return;
       }
+      if (loadingAvailability) {
+        setError("Please wait while available appointment times load.");
+        return;
+      }
+      if (!availableSlots.some((slot) => slot.time === form.scheduledTime && slot.available)) {
+        setError("That appointment time is unavailable. Please choose an available time.");
+        return;
+      }
       const selectedAt = new Date(`${form.scheduledDate}T${form.scheduledTime}:00+08:00`);
       if (selectedAt.getTime() <= Date.now()) {
         setError("Choose an appointment time in the future.");
@@ -1106,16 +1269,20 @@ function RequestModal({ request, client, onClose, onSave }) {
     }
     setError("");
     const { scheduledDate, scheduledTime, ...requestFields } = form;
-    onSave({
-      ...requestFields,
-      name: form.name.trim(),
-      company: form.company.trim(),
-      email: form.email.trim(),
-      message: form.message.trim(),
-      ...(isClientBooking && {
-        scheduledAt: new Date(`${scheduledDate}T${scheduledTime}:00+08:00`).toISOString(),
-      }),
-    });
+    try {
+      await onSave({
+        ...requestFields,
+        name: form.name.trim(),
+        company: form.company.trim(),
+        email: form.email.trim(),
+        message: form.message.trim(),
+        ...(isClientBooking && {
+          scheduledAt: new Date(`${scheduledDate}T${scheduledTime}:00+08:00`).toISOString(),
+        }),
+      });
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "The appointment could not be booked. Please try again.");
+    }
   }
 
   return (
@@ -1129,17 +1296,18 @@ function RequestModal({ request, client, onClose, onSave }) {
           <label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
           {isClientBooking && (
             <div className="appointment-fields">
-              <label>Appointment date<input required type="date" min={getOfficeToday()} value={form.scheduledDate} onChange={(event) => setForm({ ...form, scheduledDate: event.target.value })} /></label>
+              <label>Appointment date<input required type="date" min={getOfficeToday()} value={form.scheduledDate} onChange={(event) => { setError(""); setForm({ ...form, scheduledDate: event.target.value, scheduledTime: "" }); }} /></label>
               <label>Available time
-                <select required value={form.scheduledTime} onChange={(event) => setForm({ ...form, scheduledTime: event.target.value })}>
-                  {APPOINTMENT_TIMES.map((time) => {
-                    const timeIsPast = form.scheduledDate === getOfficeToday() &&
-                      new Date(`${form.scheduledDate}T${time}:00+08:00`).getTime() <= Date.now();
-                    return <option key={time} value={time} disabled={timeIsPast}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: OFFICE_TIME_ZONE }).format(new Date(`${form.scheduledDate}T${time}:00+08:00`))}</option>;
-                  })}
+                <select required value={form.scheduledTime} disabled={loadingAvailability || availableSlots.length === 0} onChange={(event) => { setError(""); setForm({ ...form, scheduledTime: event.target.value }); }}>
+                  <option value="" disabled>{loadingAvailability ? "Loading available times…" : "Select an available time"}</option>
+                  {availableSlots.map(({ time, available }) => (
+                    <option key={time} value={time} disabled={!available}>
+                      {new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: OFFICE_TIME_ZONE }).format(new Date(`${form.scheduledDate}T${time}:00+08:00`))}{available ? " · Available" : " · Unavailable"}
+                    </option>
+                  ))}
                 </select>
               </label>
-              <p className="appointment-hours">Office hours: Monday–Saturday, 9:00 AM–4:00 PM (Asia/Manila). Appointments are one hour.</p>
+              <p className={`appointment-hours${availabilityMessage ? " availability-message" : ""}`} role={availabilityMessage ? "status" : undefined}>{availabilityMessage || "Available times update for the selected date. Office hours: Monday–Saturday, 9:00 AM–4:00 PM (Asia/Manila). Appointments are one hour."}</p>
             </div>
           )}
           <label>What can we help with?<select value={form.service} onChange={(event) => setForm({ ...form, service: event.target.value })}><option>Security assessment</option><option>Team awareness</option><option>Incident readiness</option><option>Not sure yet</option></select></label>

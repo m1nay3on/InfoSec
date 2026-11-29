@@ -56,8 +56,8 @@ Public consultation requests use `POST /api/requests`. Signed-in clients can boo
 2. Start the client from `client/` with `npm run dev`.
 3. Open `http://localhost:5173/requests` and sign in with an administrator account, or open `/login` for client sign-in and registration.
 
-The client uses `VITE_API_URL` when set; otherwise it defaults to `http://localhost:3000/api`. You can set it in `client/.env.local`:
+The client uses `VITE_API_URL` when set; otherwise it defaults to `http://localhost:3001/api`. You can set it in `client/.env.local`:
 
 ```text
-VITE_API_URL=http://localhost:3000/api
+VITE_API_URL=http://localhost:3001/api
 ```

@@ -4,6 +4,7 @@ import Appointment from "../models/Appointment.js";
 import ConsultationRequest from "../models/ConsultationRequest.js";
 import { requireAdmin } from "../middleware/admin-auth.js";
 import { validateAppointment } from "../validation.js";
+import { hasScheduledAppointmentConflict } from "../services/appointment-availability.js";
 
 const router = Router({ mergeParams: true });
 router.use(requireAdmin);
@@ -38,12 +39,25 @@ router.post("/", async (req, res, next) => {
     if (!(await findConsultationRequest(req.params.requestId))) {
       return res.status(404).json({ error: "Consultation request not found." });
     }
-    const appointment = await Appointment.create({
-      ...validation.value,
-      consultationRequestId: req.params.requestId,
-      createdBy: req.admin._id,
-    });
-    return res.status(201).json({ appointment });
+    const scheduledAt = validation.value.scheduledAt;
+    const durationMinutes = validation.value.durationMinutes ?? 60;
+    if ((validation.value.status ?? "Scheduled") === "Scheduled" &&
+      await hasScheduledAppointmentConflict(Appointment, scheduledAt, durationMinutes)) {
+      return res.status(409).json({ error: "That appointment time overlaps an existing booking." });
+    }
+    try {
+      const appointment = await Appointment.create({
+        ...validation.value,
+        consultationRequestId: req.params.requestId,
+        createdBy: req.admin._id,
+      });
+      return res.status(201).json({ appointment });
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(409).json({ error: "That appointment time overlaps an existing booking." });
+      }
+      throw error;
+    }
   } catch (error) {
     return next(error);
   }
@@ -56,6 +70,27 @@ router.patch("/:appointmentId", async (req, res, next) => {
   }
 
   try {
+    const current = await Appointment.findOne({
+      _id: req.params.appointmentId,
+      consultationRequestId: req.params.requestId,
+    });
+    if (!current) {
+      return res.status(404).json({ error: "Appointment not found for this consultation request." });
+    }
+    const nextStatus = validation.value.status ?? current.status;
+    const nextScheduledAt = validation.value.scheduledAt ?? current.scheduledAt;
+    const nextDuration = validation.value.durationMinutes ?? current.durationMinutes;
+    const schedulingChanged = Object.hasOwn(validation.value, "scheduledAt") ||
+      Object.hasOwn(validation.value, "durationMinutes") || validation.value.status === "Scheduled";
+    if (schedulingChanged && nextStatus === "Scheduled" && await hasScheduledAppointmentConflict(
+      Appointment,
+      nextScheduledAt,
+      nextDuration,
+      current._id,
+    )) {
+      return res.status(409).json({ error: "That appointment time overlaps an existing booking." });
+    }
+
     const appointment = await Appointment.findOneAndUpdate(
       { _id: req.params.appointmentId, consultationRequestId: req.params.requestId },
       { $set: validation.value },
@@ -66,6 +101,9 @@ router.patch("/:appointmentId", async (req, res, next) => {
     }
     return res.json({ appointment });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ error: "That appointment time overlaps an existing booking." });
+    }
     return next(error);
   }
 });

@@ -41,13 +41,14 @@ The admin password must be at least 12 characters. Admin credentials are stored 
 
 ## API
 
-The default server listens on port `3000`; `CORS_ORIGIN` defaults to `http://localhost:5173`.
+The default server listens on port `3001`; `CORS_ORIGIN` defaults to `http://localhost:5173`.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | Public | Health check |
+| `GET` | `/api/appointments/availability?date=YYYY-MM-DD` | Public | List hourly client booking slots and whether each is available in Asia/Manila time |
 | `POST` | `/api/auth/login` | Public, rate-limited | Sign in a client or admin and return a role-scoped 8-hour JWT |
-| `POST` | `/api/auth/client/register` | Public, rate-limited | Create a client profile and return an 8-hour JWT |
+| `POST` | `/api/auth/client/register` | Public, rate-limited | Create a client profile; the password needs 12 characters, a number, and a symbol, up to 72 UTF-8 bytes |
 | `POST` | `/api/auth/client/login` | Public, rate-limited | Exchange client email/password for an 8-hour JWT |
 | `GET` | `/api/auth/client/me` | Client | Return the signed-in client profile |
 | `POST` | `/api/requests` | Public, rate-limited | Submit a consultation request |
@@ -67,7 +68,7 @@ The default server listens on port `3000`; `CORS_ORIGIN` defaults to `http://loc
 | `GET` | `/api/requests/:requestId/follow-up-notes` | Admin | List follow-up notes for a request |
 | `POST` | `/api/requests/:requestId/follow-up-notes` | Admin | Add a follow-up note |
 
-Send the login token on inbox calls as `Authorization: Bearer <token>`. Only active admin records can access the inbox and create quotes; quote creation is only available after a request is marked Contacted. Client accounts use a separate JWT role and can only access their profile, their own requests, and quotes attached to their own account. Quote prices are resolved server-side from `shared/quote-catalog.mjs`; submitted prices are never trusted. Phase 1 totals include discounts and tax, while Phase 2 prices are optional and excluded from the total. Clients can accept or decline a quote until it expires. Quotes are delivered in-app as a summary on the matching client request; email sending is not configured. Client appointment submissions require an available one-hour time in the future, Monday–Saturday from 9:00 AM to 3:00 PM in `Asia/Manila` (appointments end by 4:00 PM); overlapping active appointments are rejected. Admin accounts are created through the server CLI, not public sign-up. Public consultation submissions cannot set the inbox status or database identifiers.
+Send the login token on inbox calls as `Authorization: Bearer <token>`. Only active admin records can access the inbox and create quotes; quote creation is only available after a request is marked Contacted. Client accounts use a separate JWT role and can only access their profile, their own requests, and quotes attached to their own account. Quote prices are resolved server-side from `shared/quote-catalog.mjs`; submitted prices are never trusted. Phase 1 totals include discounts and tax, while Phase 2 prices are optional and excluded from the total. Clients can accept or decline a quote until it expires. Quotes are delivered in-app as a summary on the matching client request; email sending is not configured. Client appointment submissions require an available one-hour time in the future, Monday–Saturday from 9:00 AM to 3:00 PM in `Asia/Manila` (appointments end by 4:00 PM); overlapping active appointments are rejected. Fetch date-specific availability from `/api/appointments/availability?date=YYYY-MM-DD` before booking. Admin accounts are created through the server CLI, not public sign-up. Public consultation submissions cannot set the inbox status or database identifiers.
 
 Appointments require `scheduledAt` as a date-time string; optional fields are `durationMinutes` (15–480, defaults to 60), `status` (`Scheduled`, `Completed`, `Cancelled`, or `No-show`), `location`, and an HTTP(S) `meetingLink`. Follow-up notes are created with a `body` string (1–4000 characters) and are retained as timestamped records.
 
