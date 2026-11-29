@@ -31,5 +31,13 @@ appointmentSchema.pre("validate", function validateCreator() {
 
 appointmentSchema.index({ consultationRequestId: 1, scheduledAt: 1 });
 appointmentSchema.index({ scheduledAt: 1, status: 1 });
+appointmentSchema.index(
+  { scheduledAt: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: "Scheduled" },
+    name: "unique_scheduled_appointment_start",
+  },
+);
 
 export default mongoose.model("Appointment", appointmentSchema, "appointments");

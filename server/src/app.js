@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import authRouter from "./routes/auth.js";
+import appointmentAvailabilityRouter from "./routes/appointment-availability.js";
 import requestsRouter from "./routes/requests.js";
 import quotesRouter from "./routes/quotes.js";
 
@@ -15,6 +16,7 @@ export function createApp(config) {
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.use("/api/auth", authRouter);
+  app.use("/api/appointments", appointmentAvailabilityRouter);
   app.use("/api/requests", requestsRouter);
   app.use("/api/quotes", quotesRouter);
 

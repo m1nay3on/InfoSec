@@ -14,6 +14,32 @@ const authLimit = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many authentication attempts. Try again later." },
 });
+const bcryptHashPattern = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
+function meetsPasswordRequirements(password) {
+  return password.length >= 12 &&
+    Buffer.byteLength(password, "utf8") <= 72 &&
+    /\d/.test(password) &&
+    /[\p{P}\p{S}]/u.test(password);
+}
+
+async function verifyPassword(account, password) {
+  const storedPassword = account?.passwordHash ?? account?.password;
+  if (typeof storedPassword !== "string") return false;
+
+  const isHashed = bcryptHashPattern.test(storedPassword);
+  const matches = isHashed
+    ? await bcrypt.compare(password, storedPassword)
+    : password === storedPassword;
+  if (!matches) return false;
+
+  if (!isHashed || !account.passwordHash) {
+    account.passwordHash = isHashed ? storedPassword : await bcrypt.hash(password, 12);
+    account.password = undefined;
+    await account.save();
+  }
+
+  return true;
+}
 
 router.post("/login", authLimit, async (req, res, next) => {
   try {
@@ -24,8 +50,8 @@ router.post("/login", authLimit, async (req, res, next) => {
 
     const normalizedEmail = email.trim().toLowerCase();
     const admin = await Admin.findOne({ email: normalizedEmail, active: true })
-      .select("+passwordHash");
-    if (admin && await bcrypt.compare(password, admin.passwordHash)) {
+      .select("+passwordHash +password");
+    if (admin && await verifyPassword(admin, password)) {
       const token = jwt.sign(
         { role: "admin" },
         req.app.locals.config.jwtSecret,
@@ -42,8 +68,8 @@ router.post("/login", authLimit, async (req, res, next) => {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
-    const client = await User.findOne({ email: normalizedEmail }).select("+passwordHash");
-    if (client?.passwordHash && await bcrypt.compare(password, client.passwordHash)) {
+    const client = await User.findOne({ email: normalizedEmail }).select("+passwordHash +password");
+    if (client && await verifyPassword(client, password)) {
       const token = jwt.sign(
         { role: "client" },
         req.app.locals.config.jwtSecret,
@@ -69,10 +95,10 @@ router.post("/client/register", authLimit, async (req, res, next) => {
     typeof name !== "string" || !name.trim() || name.trim().length > 100 ||
     typeof company !== "string" || !company.trim() || company.trim().length > 100 ||
     typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
-    typeof password !== "string" || password.length < 12 || Buffer.byteLength(password, "utf8") > 72
+    typeof password !== "string" || !meetsPasswordRequirements(password)
   ) {
     return res.status(400).json({
-      error: "Provide a valid name, company, email, and a password of at least 12 characters (maximum 72 UTF-8 bytes).",
+      error: "Provide a valid name, company, and email. Password must use at least 12 characters, including a number and a symbol, and no more than 72 UTF-8 bytes.",
     });
   }
 
@@ -123,8 +149,8 @@ router.post("/client/login", authLimit, async (req, res, next) => {
       return res.status(400).json({ error: "Email and password are required." });
     }
 
-    const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+passwordHash");
-    if (!user?.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
+    const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+passwordHash +password");
+    if (!user || !(await verifyPassword(user, password))) {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 

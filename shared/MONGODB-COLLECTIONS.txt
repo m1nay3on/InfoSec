@@ -1,0 +1,141 @@
+MongoDB database and collection examples
+
+Default database: securestart
+Default local connection string: mongodb://127.0.0.1:27017/securestart
+
+The examples below use MongoDB Extended JSON. ObjectId and date values use
+the {"$oid": "..."} and {"$date": "..."} formats. You can paste each document
+into MongoDB Compass (Add Data > Insert Document) or import as JSON.
+
+These are example documents, not production credentials or real customer data.
+The passwordHash values are placeholders. Replace them with bcrypt hashes
+before using an account to sign in. References between documents use the same
+example IDs, so insert admins and users before their related documents.
+
+Database: securestart
+
+Collection: admins
+{
+  "_id": { "$oid": "650000000000000000000001" },
+  "email": "admin@example.com",
+  "passwordHash": "REPLACE_WITH_BCRYPT_HASH",
+  "active": true,
+  "createdAt": { "$date": "2026-01-15T09:00:00.000Z" },
+  "updatedAt": { "$date": "2026-01-15T09:00:00.000Z" },
+  "__v": 0
+}
+
+Collection: users
+{
+  "_id": { "$oid": "650000000000000000000002" },
+  "name": "Alex Morgan",
+  "company": "Example Studio",
+  "email": "alex@example.com",
+  "passwordHash": "REPLACE_WITH_BCRYPT_HASH",
+  "createdAt": { "$date": "2026-01-15T09:05:00.000Z" },
+  "updatedAt": { "$date": "2026-01-15T09:05:00.000Z" },
+  "__v": 0
+}
+
+Collection: consultationrequests
+{
+  "_id": { "$oid": "650000000000000000000003" },
+  "userId": { "$oid": "650000000000000000000002" },
+  "name": "Alex Morgan",
+  "company": "Example Studio",
+  "email": "alex@example.com",
+  "service": "Security assessment",
+  "message": "We would like a security review.",
+  "status": "New",
+  "createdAt": { "$date": "2026-01-15T09:10:00.000Z" },
+  "updatedAt": { "$date": "2026-01-15T09:10:00.000Z" },
+  "__v": 0
+}
+
+Collection: appointments
+{
+  "_id": { "$oid": "650000000000000000000004" },
+  "consultationRequestId": { "$oid": "650000000000000000000003" },
+  "createdBy": { "$oid": "650000000000000000000001" },
+  "scheduledAt": { "$date": "2026-01-20T10:00:00.000Z" },
+  "durationMinutes": 60,
+  "status": "Scheduled",
+  "location": "Video call",
+  "meetingLink": "https://example.com/meeting",
+  "createdAt": { "$date": "2026-01-15T09:15:00.000Z" },
+  "updatedAt": { "$date": "2026-01-15T09:15:00.000Z" },
+  "__v": 0
+}
+
+Collection: followupnotes
+{
+  "_id": { "$oid": "650000000000000000000005" },
+  "consultationRequestId": { "$oid": "650000000000000000000003" },
+  "createdBy": { "$oid": "650000000000000000000001" },
+  "body": "Initial consultation details confirmed with the client.",
+  "createdAt": { "$date": "2026-01-15T09:20:00.000Z" },
+  "__v": 0
+}
+
+Collection: quotes
+{
+  "_id": { "$oid": "650000000000000000000006" },
+  "quoteNumber": "Q-2026-0001",
+  "requestId": { "$oid": "650000000000000000000003" },
+  "userId": { "$oid": "650000000000000000000002" },
+  "createdBy": { "$oid": "650000000000000000000001" },
+  "client": {
+    "name": "Alex Morgan",
+    "company": "Example Studio",
+    "email": "alex@example.com",
+    "employees": 10,
+    "devices": 12,
+    "industry": "Professional services"
+  },
+  "currency": "USD",
+  "quoteDate": { "$date": "2026-01-15T09:25:00.000Z" },
+  "validUntil": { "$date": "2026-02-14T09:25:00.000Z" },
+  "taxRate": 0,
+  "discountRate": 0,
+  "checklist": {
+    "A1": "Y",
+    "A2": "N",
+    "B1": "P"
+  },
+  "findings": [
+    {
+      "code": "A2",
+      "area": "Access",
+      "label": "MFA on email and key accounts",
+      "response": "N",
+      "priority": "Critical"
+    }
+  ],
+  "lineItems": [
+    {
+      "code": "SA-01",
+      "service": "Security assessment",
+      "fixes": "Review current security controls and provide recommendations.",
+      "quantity": 1,
+      "unit": "project",
+      "unitPriceCents": 150000,
+      "lineTotalCents": 150000
+    }
+  ],
+  "phase2Items": [],
+  "notes": "Example quote.",
+  "subtotalCents": 150000,
+  "discountCents": 0,
+  "taxCents": 0,
+  "totalCents": 150000,
+  "phase2SubtotalCents": 0,
+  "status": "Sent",
+  "sentAt": { "$date": "2026-01-15T09:25:00.000Z" },
+  "createdAt": { "$date": "2026-01-15T09:25:00.000Z" },
+  "updatedAt": { "$date": "2026-01-15T09:25:00.000Z" },
+  "__v": 0
+}
+
+To see collection names in mongosh:
+use securestart
+show collections
