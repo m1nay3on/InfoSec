@@ -1,6 +1,92 @@
 import React, { useEffect, useState } from "react";
+import { CHECKLIST_ITEMS, RATE_CARD, getChecklistPriority, recommendQuoteItems } from "../../shared/quote-catalog.mjs";
 
-const STORAGE_KEY = "securestart-consultation-requests";
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:3000/api").replace(/\/$/, "");
+const OFFICE_TIME_ZONE = "Asia/Manila";
+const APPOINTMENT_TIMES = Array.from({ length: 7 }, (_, index) => {
+  const hour = index + 9;
+  return `${String(hour).padStart(2, "0")}:00`;
+});
+
+function getOfficeToday() {
+  const dateParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: OFFICE_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(dateParts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function formatQuoteMoney(cents, currency) {
+  return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(cents / 100);
+}
+
+function getDefaultValidUntil() {
+  const date = new Date(`${getOfficeToday()}T12:00:00+08:00`);
+  date.setUTCDate(date.getUTCDate() + 30);
+  const dateParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: OFFICE_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(dateParts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function isOfficeWeekday(date) {
+  return new Date(`${date}T12:00:00+08:00`).getUTCDay() !== 0;
+}
+
+function formatOfficeDateTime(value) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: OFFICE_TIME_ZONE,
+  }).format(new Date(value));
+}
+
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function normalizeRequest(request) {
+  return { ...request, id: request.id || request._id };
+}
+
+const STORAGE_KEY = "securestart-admin-token";
+const CLIENT_TOKEN_KEY = "securestart-client-token";
+const CLIENT_PROFILE_KEY = "securestart-client-profile";
+
+function readClientAccount() {
+  const token = window.sessionStorage.getItem(CLIENT_TOKEN_KEY);
+  const profile = window.sessionStorage.getItem(CLIENT_PROFILE_KEY);
+  if (!token || !profile) return null;
+
+  try {
+    const client = JSON.parse(profile);
+    if (!client.id || !client.name || !client.email) throw new Error("Saved client profile is incomplete.");
+    return { token, client };
+  } catch (error) {
+    console.error("Could not restore the saved client session:", error);
+    window.sessionStorage.removeItem(CLIENT_TOKEN_KEY);
+    window.sessionStorage.removeItem(CLIENT_PROFILE_KEY);
+    return null;
+  }
+}
 
 const services = [
   {
@@ -23,29 +109,6 @@ const services = [
     title: "Incident readiness",
     description:
       "Prepare a calm, clear response plan before you need one, so everyone knows what to do when it matters.",
-  },
-];
-
-const initialRequests = [
-  {
-    id: "demo-1",
-    name: "Jordan Lee",
-    company: "Northstar Studio",
-    email: "jordan@example.com",
-    service: "Security assessment",
-    message: "We would like a practical review of our current setup.",
-    status: "New",
-    createdAt: "2026-10-28T10:00:00.000Z",
-  },
-  {
-    id: "demo-2",
-    name: "Avery Morgan",
-    company: "Fieldwork Co.",
-    email: "avery@example.com",
-    service: "Team awareness",
-    message: "Interested in a short session for our team.",
-    status: "Contacted",
-    createdAt: "2026-10-24T10:00:00.000Z",
   },
 ];
 
@@ -73,9 +136,11 @@ function Icon({ name, size = 20 }) {
     clock: <><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>,
     chart: <><path d="M3 3v18h18" /><path d="m19 9-5 5-4-4-5 5" /></>,
     plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
+    quote: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /><path d="M8 13h8M8 17h8" /></>,
     edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" /></>,
     trash: <><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="m19 6-1 14H6L5 6" /><path d="M10 11v5M14 11v5" /></>,
     menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
+    download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></>,
     mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
     sparkle: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z" /><path d="m19 14 1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2Z" /></>,
   };
@@ -83,44 +148,56 @@ function Icon({ name, size = 20 }) {
   return <svg {...common}>{paths[name] || paths.shield}</svg>;
 }
 
-function getStoredRequests() {
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === null) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(initialRequests));
-      return initialRequests;
-    }
-
-    const parsed = JSON.parse(stored);
-    if (!Array.isArray(parsed)) {
-      throw new Error("Saved requests must be a list.");
-    }
-    return parsed;
-  } catch (error) {
-    console.error("Could not load consultation requests from local storage.", error);
-    return initialRequests;
-  }
-}
-
 function App() {
-  const [requests, setRequests] = useState(getStoredRequests);
+  const [requests, setRequests] = useState([]);
+  const [loadingRequests, setLoadingRequests] = useState(false);
+  const [clientRequests, setClientRequests] = useState([]);
+  const [loadingClientRequests, setLoadingClientRequests] = useState(false);
+  const [clientQuotes, setClientQuotes] = useState([]);
+  const [loadingClientQuotes, setLoadingClientQuotes] = useState(false);
+  const [adminToken, setAdminToken] = useState(() => window.sessionStorage.getItem(STORAGE_KEY) || "");
+  const [clientAccount, setClientAccount] = useState(readClientAccount);
   const [route, setRoute] = useState(() => {
-    if (window.location.pathname === "/how-it-works") {
+    let path = window.location.pathname;
+    if (path === "/how-it-works" || path === "/about") {
       window.history.replaceState({}, "", "/services");
-      return "/services";
+      path = "/services";
     }
-    return window.location.pathname;
+    if (path === "/requests" && !window.sessionStorage.getItem(STORAGE_KEY)) {
+      window.history.replaceState({}, "", "/login");
+      return "/login";
+    }
+    if (path === "/my-requests" && !window.sessionStorage.getItem(CLIENT_TOKEN_KEY)) {
+      window.history.replaceState({}, "", "/login");
+      return "/login";
+    }
+    if (path === "/my-quotes") {
+      path = window.sessionStorage.getItem(CLIENT_TOKEN_KEY) ? "/account" : "/login";
+      window.history.replaceState({}, "", path);
+    }
+    return path;
   });
   const [formOpen, setFormOpen] = useState(false);
   const [editingRequest, setEditingRequest] = useState(null);
+  const [quoteRequest, setQuoteRequest] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
     function handlePopState() {
-      if (window.location.pathname === "/how-it-works") {
+      if (window.location.pathname === "/how-it-works" || window.location.pathname === "/about") {
         window.history.replaceState({}, "", "/services");
         setRoute("/services");
+      } else if (window.location.pathname === "/requests" && !window.sessionStorage.getItem(STORAGE_KEY)) {
+        window.history.replaceState({}, "", "/login");
+        setRoute("/login");
+      } else if (window.location.pathname === "/my-requests" && !window.sessionStorage.getItem(CLIENT_TOKEN_KEY)) {
+        window.history.replaceState({}, "", "/login");
+        setRoute("/login");
+      } else if (window.location.pathname === "/my-quotes") {
+        const destination = window.sessionStorage.getItem(CLIENT_TOKEN_KEY) ? "/account" : "/login";
+        window.history.replaceState({}, "", destination);
+        setRoute(destination);
       } else {
         setRoute(window.location.pathname);
       }
@@ -134,21 +211,130 @@ function App() {
   useEffect(() => {
     const pageTitles = {
       "/": "Home",
-      "/services": "Services and process",
-      "/about": "About us",
+      "/services": "About and services",
+      "/about": "About and services",
       "/requests": "Request inbox",
+      "/my-requests": "My requests",
+      "/login": "Sign in",
+      "/account": "Your account",
     };
     document.title = `${pageTitles[route] || "Page not found"} | SecureStart`;
   }, [route]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
-    } catch (error) {
-      console.error("Could not save consultation requests to local storage.", error);
-      setNotice("Your changes could not be saved in this browser.");
+    async function fetchRequests() {
+      setLoadingRequests(true);
+      try {
+        const data = await apiFetch("/requests", {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        setRequests((data.requests || []).map(normalizeRequest));
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) {
+          window.sessionStorage.removeItem(STORAGE_KEY);
+          setAdminToken("");
+        }
+        setNotice(error.message);
+      } finally {
+        setLoadingRequests(false);
+      }
     }
-  }, [requests]);
+
+    if (adminToken) fetchRequests();
+    else setRequests([]);
+  }, [adminToken]);
+
+  useEffect(() => {
+    let active = true;
+    async function fetchClientRequests() {
+      setLoadingClientRequests(true);
+      const token = clientAccount.token;
+      try {
+        const data = await apiFetch("/requests/mine", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!active) return;
+        setClientRequests((data.requests || []).map(normalizeRequest));
+      } catch (error) {
+        if (!active) return;
+        if (error.status === 401 || error.status === 403) {
+          window.sessionStorage.removeItem(CLIENT_TOKEN_KEY);
+          window.sessionStorage.removeItem(CLIENT_PROFILE_KEY);
+          setClientAccount((current) => current?.token === token ? null : current);
+        }
+        setNotice(error.message);
+      } finally {
+        if (active) setLoadingClientRequests(false);
+      }
+    }
+
+    if (clientAccount?.token) fetchClientRequests();
+    else {
+      setClientRequests([]);
+      setLoadingClientRequests(false);
+    }
+    return () => { active = false; };
+  }, [clientAccount?.token]);
+
+  useEffect(() => {
+    let active = true;
+    async function fetchClientQuotes() {
+      setLoadingClientQuotes(true);
+      const token = clientAccount.token;
+      try {
+        const data = await apiFetch("/quotes/mine", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (active) setClientQuotes(data.quotes || []);
+      } catch (error) {
+        if (!active) return;
+        if (error.status === 401 || error.status === 403) {
+          window.sessionStorage.removeItem(CLIENT_TOKEN_KEY);
+          window.sessionStorage.removeItem(CLIENT_PROFILE_KEY);
+          setClientAccount((current) => current?.token === token ? null : current);
+        }
+        setNotice(error.message);
+      } finally {
+        if (active) setLoadingClientQuotes(false);
+      }
+    }
+
+    if (clientAccount?.token) fetchClientQuotes();
+    else {
+      setClientQuotes([]);
+      setLoadingClientQuotes(false);
+    }
+    return () => { active = false; };
+  }, [clientAccount?.token]);
+
+  useEffect(() => {
+    if ((route === "/requests" && !adminToken) ||
+      (route === "/my-requests" && !clientAccount)) {
+      navigateTo("/login");
+    }
+  }, [route, adminToken, clientAccount]);
+
+  useEffect(() => {
+    if (!clientAccount?.token) return undefined;
+    let active = true;
+    const token = clientAccount.token;
+
+    apiFetch("/auth/client/me", {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(({ client }) => {
+      if (!active) return;
+      window.sessionStorage.setItem(CLIENT_PROFILE_KEY, JSON.stringify(client));
+      setClientAccount((current) => current?.token === token ? { token, client } : current);
+    }).catch((error) => {
+      if (!active) return;
+      window.sessionStorage.removeItem(CLIENT_TOKEN_KEY);
+      window.sessionStorage.removeItem(CLIENT_PROFILE_KEY);
+      setClientAccount((current) => current?.token === token ? null : current);
+      setNotice(error.message);
+    });
+
+    return () => { active = false; };
+  }, [clientAccount?.token]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -157,76 +343,268 @@ function App() {
   }, [notice]);
 
   function openForm(request = null) {
+    if (!adminToken && !clientAccount) {
+      navigateTo("/login");
+      return;
+    }
     setEditingRequest(request);
     setFormOpen(true);
     setMobileMenuOpen(false);
   }
 
-  function saveRequest(values) {
-    if (editingRequest) {
-      setRequests((current) =>
-        current.map((request) =>
-          request.id === editingRequest.id ? { ...request, ...values } : request,
-        ),
-      );
-      setNotice("Request updated.");
-    } else {
-      setRequests((current) => [
-        { ...values, id: crypto.randomUUID(), status: "New", createdAt: new Date().toISOString() },
-        ...current,
-      ]);
-      setNotice("Thanks! Your request has been received.");
+  async function saveRequest(values) {
+    try {
+      if (editingRequest) {
+        if (!adminToken) throw new Error("Sign in before editing requests.");
+        const data = await apiFetch(`/requests/${editingRequest.id}`, {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify(values),
+        });
+        const updated = normalizeRequest(data.request);
+        setRequests((current) => current.map((request) => request.id === updated.id
+          ? { ...updated, latestQuote: request.latestQuote }
+          : request));
+        setNotice("Request updated.");
+      } else {
+        let data;
+        if (clientAccount) {
+          data = await apiFetch("/requests/client", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${clientAccount.token}` },
+            body: JSON.stringify(values),
+          });
+        } else {
+          data = await apiFetch("/requests", {
+            method: "POST",
+            body: JSON.stringify(values),
+          });
+        }
+        if (clientAccount) {
+          setClientRequests((current) => [
+            { ...normalizeRequest(data.request), appointments: [data.appointment] },
+            ...current,
+          ]);
+          setNotice("Your consultation request and appointment are confirmed.");
+        } else {
+          setRequests((current) => [normalizeRequest(data.request), ...current]);
+          setNotice("Thanks! Your request has been received.");
+        }
+      }
+      setFormOpen(false);
+      setEditingRequest(null);
+    } catch (error) {
+      setNotice(error.message);
     }
-    setFormOpen(false);
-    setEditingRequest(null);
   }
 
-  function updateStatus(id, status) {
-    setRequests((current) =>
-      current.map((request) => (request.id === id ? { ...request, status } : request)),
-    );
-    setNotice("Request status updated.");
+  async function updateStatus(id, status) {
+    try {
+      const data = await apiFetch(`/requests/${id}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ status }),
+      });
+      const updated = normalizeRequest(data.request);
+      setRequests((current) => current.map((request) => request.id === id
+        ? { ...updated, latestQuote: request.latestQuote }
+        : request));
+      setNotice("Request status updated.");
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
 
-  function deleteRequest(id) {
+  async function sendQuote(request, values) {
+    try {
+      const data = await apiFetch(`/requests/${request.id}/quotes`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify(values),
+      });
+      setRequests((current) => current.map((item) => item.id === request.id
+        ? { ...item, latestQuote: data.quote }
+        : item));
+      setQuoteRequest(null);
+      setNotice(`Quote ${data.quote.quoteNumber} was sent to the client's account.`);
+    } catch (error) {
+      setNotice(error.message);
+    }
+  }
+
+  async function respondToQuote(quote, decision) {
+    if (!window.confirm(`${decision} quote ${quote.quoteNumber}?`)) return;
+    try {
+      const data = await apiFetch(`/quotes/${quote.id}/response`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${clientAccount.token}` },
+        body: JSON.stringify({ decision }),
+      });
+      setClientQuotes((current) => current.map((item) => item.id === quote.id
+        ? { ...data.quote, requestId: item.requestId }
+        : item));
+      setNotice(`Quote ${decision.toLowerCase()}.`);
+    } catch (error) {
+      setNotice(error.message);
+    }
+  }
+
+  async function downloadQuote(quote) {
+    try {
+      const { downloadQuotePdf } = await import("./quote-pdf.js");
+      await downloadQuotePdf(quote);
+    } catch (error) {
+      console.error("Could not generate the quote PDF:", error);
+      setNotice(error instanceof Error
+        ? `Could not download the quote PDF: ${error.message}`
+        : "Could not download the quote PDF.");
+    }
+  }
+
+  async function deleteRequest(id) {
     if (!window.confirm("Delete this consultation request? This cannot be undone.")) return;
-    setRequests((current) => current.filter((request) => request.id !== id));
-    setNotice("Request deleted.");
+    try {
+      await apiFetch(`/requests/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      setRequests((current) => current.filter((request) => request.id !== id));
+      setNotice("Request deleted.");
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
 
-  function navigate(event, path) {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
+  async function login(email, password) {
+    const data = await apiFetch("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    if (data.role === "admin") {
+      window.sessionStorage.setItem(STORAGE_KEY, data.token);
+      window.sessionStorage.removeItem(CLIENT_TOKEN_KEY);
+      window.sessionStorage.removeItem(CLIENT_PROFILE_KEY);
+      setClientAccount(null);
+      setClientRequests([]);
+      setClientQuotes([]);
+      setAdminToken(data.token);
+      navigateTo("/requests");
       return;
     }
-    event.preventDefault();
-    if (path !== route) {
-      window.history.pushState({}, "", path);
-      setRoute(path);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+    if (data.role === "client" && data.client) {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+      setAdminToken("");
+      saveClientSession(data);
+      navigateTo("/account");
+      return;
     }
+    throw new Error("The server returned an invalid sign-in response.");
+  }
+
+  function navigateTo(destination) {
+    let nextDestination = destination;
+    if (nextDestination === "/about" || nextDestination === "/how-it-works") {
+      nextDestination = "/services";
+    }
+    if (nextDestination === "/requests" && !(
+      adminToken || window.sessionStorage.getItem(STORAGE_KEY)
+    )) {
+      nextDestination = "/login";
+    }
+    if (nextDestination === "/my-requests" && !(
+      clientAccount || window.sessionStorage.getItem(CLIENT_TOKEN_KEY)
+    )) {
+      nextDestination = "/login";
+    }
+    if (nextDestination === "/my-quotes") nextDestination = "/account";
+    if (window.location.pathname !== nextDestination) {
+      window.history.pushState({}, "", nextDestination);
+    }
+    setRoute(nextDestination);
     setMobileMenuOpen(false);
+    window.scrollTo(0, 0);
+  }
+
+  function navigate(event, destination) {
+    event.preventDefault();
+    navigateTo(destination);
+  }
+
+  async function registerClient(values) {
+    const data = await apiFetch("/auth/client/register", {
+      method: "POST",
+      body: JSON.stringify(values),
+    });
+    window.sessionStorage.removeItem(STORAGE_KEY);
+    setAdminToken("");
+    saveClientSession(data);
+    navigateTo("/account");
+  }
+
+  function saveClientSession(data) {
+    window.sessionStorage.setItem(CLIENT_TOKEN_KEY, data.token);
+    window.sessionStorage.setItem(CLIENT_PROFILE_KEY, JSON.stringify(data.client));
+    setClientAccount({ token: data.token, client: data.client });
+  }
+
+  function logout() {
+    window.sessionStorage.removeItem(STORAGE_KEY);
+    setAdminToken("");
+    navigateTo("/");
+  }
+
+  function logoutClient() {
+    window.sessionStorage.removeItem(CLIENT_TOKEN_KEY);
+    window.sessionStorage.removeItem(CLIENT_PROFILE_KEY);
+    setClientAccount(null);
+    setClientRequests([]);
+    setClientQuotes([]);
+    navigateTo("/");
   }
 
   const isRequestsPage = route === "/requests";
+  const isAuthenticated = Boolean(adminToken || clientAccount);
   const currentPage = {
     "/": <HomePage onOpenForm={() => openForm()} onNavigate={navigate} />,
     "/services": <ServicesPage onOpenForm={() => openForm()} />,
-    "/about": <AboutPage />,
-    "/requests": (
+    "/requests": adminToken ? (
       <RequestsPage
         requests={requests}
         onCreate={() => openForm()}
         onEdit={openForm}
         onDelete={deleteRequest}
         onStatusChange={updateStatus}
+        onCreateQuote={(request) => setQuoteRequest(request)}
+        loading={loadingRequests}
       />
+    ) : <main className="not-found-page" aria-live="polite"><p>Redirecting to sign in...</p></main>,
+    "/my-requests": clientAccount ? (
+      <ClientRequestsPage
+        requests={clientRequests}
+        quotes={clientQuotes}
+        loading={loadingClientRequests}
+        loadingQuotes={loadingClientQuotes}
+        onCreate={() => openForm()}
+        onRespond={respondToQuote}
+        onDownload={downloadQuote}
+      />
+    ) : <main className="not-found-page" aria-live="polite"><p>Redirecting to sign in...</p></main>,
+    "/login": (
+      <AuthPage
+        onLogin={login}
+        onClientRegister={async (values) => {
+          await registerClient(values);
+        }}
+      />
+    ),
+    "/account": clientAccount ? (
+      <ClientAccountPage client={clientAccount.client} onLogout={logoutClient} onNavigate={navigate} />
+    ) : (
+      <main className="not-found-page">
+        <h1>Sign in to view your account.</h1>
+        <p>Your client account is available after you sign in.</p>
+        <a className="button button-green" href="/login" onClick={(event) => navigate(event, "/login")}>Go to sign in <Icon name="arrow" size={17} /></a>
+      </main>
     ),
   }[route];
 
@@ -247,14 +625,27 @@ function App() {
             <Icon name={mobileMenuOpen ? "close" : "menu"} />
           </button>
           <nav className={`main-nav ${mobileMenuOpen ? "is-open" : ""}`} aria-label="Main navigation">
-            <a href="/services" aria-current={route === "/services" ? "page" : undefined} onClick={(event) => navigate(event, "/services")}>What We do</a>
-            <a href="/about" aria-current={route === "/about" ? "page" : undefined} onClick={(event) => navigate(event, "/about")}>About us</a>
-            <a className="nav-dashboard" href="/requests" aria-current={isRequestsPage ? "page" : undefined} onClick={(event) => navigate(event, "/requests")}>
+            <a href="/services" aria-current={route === "/services" ? "page" : undefined} onClick={(event) => navigate(event, "/services")}>About &amp; services</a>
+            {adminToken && <a className="nav-dashboard" href="/requests" aria-current={isRequestsPage ? "page" : undefined} onClick={(event) => navigate(event, "/requests")}>
               Request inbox
-            </a>
-            <button className={`button ${isRequestsPage ? "button-dark" : "button-dark nav-cta"}`} onClick={() => openForm()}>
-              {isRequestsPage ? <><Icon name="plus" size={17} /> New request</> : <>Get a free consultation <Icon name="arrow" size={17} /></>}
-            </button>
+            </a>}
+            {clientAccount && <a className="nav-dashboard" href="/my-requests" aria-current={route === "/my-requests" ? "page" : undefined} onClick={(event) => navigate(event, "/my-requests")}>
+              Requests
+            </a>}
+            {clientAccount && <a className="nav-auth" href="/account" onClick={(event) => navigate(event, "/account")}>
+              My account
+            </a>}
+            {clientAccount ? (
+              <button className="button button-dark nav-cta" onClick={() => openForm()}>
+                Get a free consultation <Icon name="arrow" size={17} />
+              </button>
+            ) : adminToken ? (
+              <button className="nav-signout" onClick={logout}>Sign out</button>
+            ) : (
+              <a className="button button-dark nav-cta" href="/login" onClick={(event) => navigate(event, "/login")}>
+                Log in / Sign up <Icon name="arrow" size={17} />
+              </a>
+            )}
           </nav>
         </div>
       </header>
@@ -272,15 +663,16 @@ function App() {
           </div>
           <div className="footer-links">
             <span>Explore</span>
-            <a href="/services" onClick={(event) => navigate(event, "/services")}>Services and process</a>
-            <a href="/about" onClick={(event) => navigate(event, "/about")}>About us</a>
-            <a href="/requests" onClick={(event) => navigate(event, "/requests")}>Request inbox</a>
+            <a href="/services" onClick={(event) => navigate(event, "/services")}>About &amp; services</a>
+            {adminToken && <a href="/requests" onClick={(event) => navigate(event, "/requests")}>Request inbox</a>}
+            {clientAccount && <a href="/my-requests" onClick={(event) => navigate(event, "/my-requests")}>My requests</a>}
+            {!isAuthenticated && <a href="/login" onClick={(event) => navigate(event, "/login")}>Log in / Sign up</a>}
           </div>
-          <div className="footer-contact">
+          {!adminToken && <div className="footer-contact">
             <span>Have a question?</span>
             <button onClick={() => openForm()}><Icon name="mail" size={16} /> Let&apos;s talk</button>
             <p>Friendly advice, no pressure.</p>
-          </div>
+          </div>}
         </div>
         <div className="footer-bottom">
           <span>© {new Date().getFullYear()} SecureStart Security</span>
@@ -291,8 +683,16 @@ function App() {
       {formOpen && (
         <RequestModal
           request={editingRequest}
+          client={clientAccount?.client}
           onClose={() => { setFormOpen(false); setEditingRequest(null); }}
           onSave={saveRequest}
+        />
+      )}
+      {quoteRequest && (
+        <QuoteModal
+          request={quoteRequest}
+          onClose={() => setQuoteRequest(null)}
+          onSave={(values) => sendQuote(quoteRequest, values)}
         />
       )}
       {notice && <div className="toast" role="status">{notice}</div>}
@@ -389,43 +789,30 @@ function ServicesPage({ onOpenForm }) {
           </div>
         </div>
       </section>
-    </main>
-  );
-}
-
-function AboutPage() {
-  return (
-    <main className="page-content about-section section-pad">
-      <div className="page-container">
-        <div className="about-inner">
-          <div className="about-copy"><h2>Big on care.<br />Small on jargon.</h2></div>
-          <p>We believe every business deserves thoughtful security—not just the ones with a full IT department. SecureStart brings experienced guidance and a steady hand to the people building something of their own.</p>
+      <section className="about-section section-pad">
+        <div className="page-container">
+          <div className="about-inner">
+            <div className="about-copy"><h2>Big on care.<br />Small on jargon.</h2></div>
+            <p>We believe every business deserves thoughtful security—not just the ones with a full IT department. SecureStart brings experienced guidance and a steady hand to the people building something of their own.</p>
+          </div>
+          <section className="team-section" aria-labelledby="team-heading">
+            <div className="team-heading">
+              <h2 id="team-heading">Meet the developers</h2>
+              <p>Two people helping bring SecureStart to life.</p>
+            </div>
+            <div className="team-grid">
+              <article className="team-card">
+                <div className="team-avatar" aria-hidden="true">01</div>
+                <div><h3>Developer name</h3><p>Frontend developer</p><span>Profile coming soon</span></div>
+              </article>
+              <article className="team-card">
+                <div className="team-avatar team-avatar-alt" aria-hidden="true">02</div>
+                <div><h3>Developer name</h3><p>Full-stack developer</p><span>Profile coming soon</span></div>
+              </article>
+            </div>
+          </section>
         </div>
-        <section className="team-section" aria-labelledby="team-heading">
-          <div className="team-heading">
-            <h2 id="team-heading">Meet the developers</h2>
-            <p>Two people helping bring SecureStart to life.</p>
-          </div>
-          <div className="team-grid">
-            <article className="team-card">
-              <div className="team-avatar" aria-hidden="true">01</div>
-              <div>
-                <h3>Developer name</h3>
-                <p>Frontend developer</p>
-                <span>Profile coming soon</span>
-              </div>
-            </article>
-            <article className="team-card">
-              <div className="team-avatar team-avatar-alt" aria-hidden="true">02</div>
-              <div>
-                <h3>Developer name</h3>
-                <p>Full-stack developer</p>
-                <span>Profile coming soon</span>
-              </div>
-            </article>
-          </div>
-        </section>
-      </div>
+      </section>
     </main>
   );
 }
@@ -440,9 +827,187 @@ function NotFoundPage({ onNavigate }) {
   );
 }
 
-function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) {
+function AuthPage({ onLogin, onClientRegister }) {
+  const [mode, setMode] = useState("signin");
+  const [form, setForm] = useState({ name: "", company: "", email: "", password: "" });
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const isRegistering = mode === "signup";
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      if (isRegistering) {
+        await onClientRegister(form);
+      } else {
+        await onLogin(form.email, form.password);
+      }
+    } catch (loginError) {
+      setError(loginError.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <div className="auth-layout">
+        <section className="auth-panel">
+          <div className="auth-eyebrow"><Icon name="lock" size={15} /> A safer start, together</div>
+          <h1>{isRegistering ? "Create your account." : "Welcome back."}</h1>
+          <p className="auth-intro">{isRegistering ? "Create a client account to get started with SecureStart." : "Sign in to continue. Administrators will go to the request inbox."}</p>
+          <div className="auth-mode">
+            <span>{isRegistering ? "Already have an account?" : "New to SecureStart?"}</span>
+            <button type="button" onClick={() => { setMode(mode === "signup" ? "signin" : "signup"); setError(""); }}>
+              {isRegistering ? "Sign in" : "Create a client account"}
+            </button>
+          </div>
+          <form className="auth-form" onSubmit={handleSubmit}>
+            {isRegistering && (
+              <>
+                <label>Full name<input autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required maxLength={100} /></label>
+                <label>Company<input autoComplete="organization" value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} required maxLength={100} /></label>
+              </>
+            )}
+            <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /></label>
+            <label>Password<input type="password" autoComplete={isRegistering ? "new-password" : "current-password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required minLength={isRegistering ? 12 : undefined} /></label>
+            {isRegistering && <p className="auth-password-note">Use at least 12 characters.</p>}
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button className="button button-green auth-submit" type="submit" disabled={submitting}>
+              {submitting ? "Please wait..." : isRegistering ? "Create client account" : "Sign in"}
+              {!submitting && <Icon name="arrow" size={17} />}
+            </button>
+          </form>
+          <p className="auth-security"><Icon name="lock" size={14} /> Your account details are protected.</p>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+function ClientAccountPage({ client, onLogout, onNavigate }) {
+  return (
+    <main className="client-account-page">
+      <section className="client-account-card">
+        <span className="client-account-icon"><Icon name="shield" size={24} /></span>
+        <span className="account-tag">Client workspace</span>
+        <h1>Welcome, {client.name.split(" ")[0]}.</h1>
+        <p>You&apos;re signed in to your SecureStart client account.</p>
+        <dl className="client-profile">
+          <div><dt>Name</dt><dd>{client.name}</dd></div>
+          <div><dt>Company</dt><dd>{client.company}</dd></div>
+          <div><dt>Email</dt><dd>{client.email}</dd></div>
+        </dl>
+        <div className="client-account-actions">
+          <a className="button button-green" href="/my-requests" onClick={(event) => onNavigate(event, "/my-requests")}>View my requests <Icon name="arrow" size={17} /></a>
+          <button className="text-link" onClick={onLogout}>Sign out</button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function RequestQuoteSummary({ quote, onRespond, onDownload }) {
+  return (
+    <section className="request-quote-summary" aria-label={`Quote ${quote.quoteNumber}`}>
+      <div className="request-quote-topline">
+        <div>
+          <strong>{quote.quoteNumber}</strong>
+          <span>Sent {formatOfficeDateTime(quote.quoteDate)} · Valid until {formatOfficeDateTime(quote.validUntil)}</span>
+        </div>
+        <span className={`client-request-status status-${quote.status.toLowerCase()}`}>{quote.status}</span>
+      </div>
+      <p className="request-quote-services">
+        {quote.lineItems.length
+          ? `${quote.lineItems.slice(0, 3).map(({ service }) => service).join(", ")}${quote.lineItems.length > 3 ? `, and ${quote.lineItems.length - 3} more` : ""}`
+          : "No services listed"}
+      </p>
+      <div className="request-quote-total">
+        <span>Phase 1 total</span>
+        <strong>{formatQuoteMoney(quote.totalCents, quote.currency)}</strong>
+      </div>
+      {quote.phase2SubtotalCents > 0 && (
+        <p className="request-quote-optional">
+          Optional services are available for {formatQuoteMoney(quote.phase2SubtotalCents, quote.currency)}.
+        </p>
+      )}
+      <div className="request-quote-actions">
+        <button className="button button-light" type="button" onClick={() => onDownload(quote)}>
+          <Icon name="download" size={16} /> Download PDF
+        </button>
+        {quote.status === "Sent" && (
+          <>
+            <button className="button button-green" type="button" onClick={() => onRespond(quote, "Accepted")}>Accept quote</button>
+            <button className="button button-light" type="button" onClick={() => onRespond(quote, "Declined")}>Decline</button>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ClientRequestsPage({ requests, quotes, loading, loadingQuotes, onCreate, onRespond, onDownload }) {
+  return (
+    <main className="client-requests-page">
+      <div className="requests-container">
+        <div className="dashboard-breadcrumb"><span>My account</span><span>/</span><b>Requests</b></div>
+        <div className="dashboard-heading">
+          <div><h1>My requests</h1><p>Review your consultation details and appointment schedule.</p></div>
+          <button className="button button-green" onClick={onCreate}><Icon name="plus" size={17} /> New request</button>
+        </div>
+        {loading ? (
+          <div className="client-requests-empty">Loading your requests...</div>
+        ) : requests.length ? (
+          <div className="client-request-list">
+            {requests.map((request) => {
+              const appointment = request.appointments?.[0];
+              const requestQuotes = quotes.filter((quote) => String(quote.requestId) === String(request.id));
+              return (
+                <article className="client-request-card" key={request.id}>
+                  <div className="client-request-heading">
+                    <div><span className="client-request-service">{request.service}</span><h2>{request.company}</h2></div>
+                    <span className={`client-request-status status-${request.status.toLowerCase()}`}>{request.status}</span>
+                  </div>
+                  <div className="client-request-details">
+                    <div><span>Contact</span><strong>{request.name}</strong><small>{request.email}</small></div>
+                    <div><span>Submitted</span><strong>{formatOfficeDateTime(request.createdAt)}</strong></div>
+                    <div><span>Appointment</span><strong>{appointment ? formatOfficeDateTime(appointment.scheduledAt) : "Not scheduled"}</strong><small>{appointment ? `${appointment.status} · ${appointment.durationMinutes} minutes` : "We will contact you about scheduling."}</small></div>
+                  </div>
+                  <div className="client-request-message">
+                    <span>Request details</span>
+                    <p>{request.message || "No additional details provided."}</p>
+                  </div>
+                  {!loadingQuotes && requestQuotes.map((quote) => (
+                    <RequestQuoteSummary
+                      key={quote.id}
+                      quote={quote}
+                      onRespond={onRespond}
+                      onDownload={onDownload}
+                    />
+                  ))}
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="client-requests-empty">
+            <span className="empty-icon"><Icon name="mail" size={24} /></span>
+            <h2>No requests yet</h2>
+            <p>Your consultation requests and appointments will appear here.</p>
+            <button className="button button-green" onClick={onCreate}>Request a consultation <Icon name="arrow" size={17} /></button>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange, onCreateQuote, loading }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All requests");
+
   const filteredRequests = requests.filter((request) => {
     const matchesStatus = statusFilter === "All requests" || request.status === statusFilter;
     const searchText = `${request.name} ${request.company} ${request.email} ${request.service}`.toLowerCase();
@@ -458,7 +1023,6 @@ function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) 
         <div className="dashboard-breadcrumb"><span>Workspace</span><span>/</span><b>Consultation requests</b></div>
         <div className="dashboard-heading">
           <div><h1>Request inbox</h1><p>Keep track of people looking for a little more peace of mind.</p></div>
-          <button className="button button-green" onClick={onCreate}><Icon name="plus" size={17} /> Add a request</button>
         </div>
         <div className="stats-grid">
           <StatCard label="Total requests" value={requests.length} icon="people" tone="green" />
@@ -472,17 +1036,20 @@ function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) 
             <label className="search-box"><Icon name="chart" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search people or companies" aria-label="Search requests" /></label>
             <label className="filter-select"><span className="sr-only">Filter by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All requests</option><option>New</option><option>Contacted</option><option>Scheduled</option></select></label>
           </div>
-          {filteredRequests.length > 0 ? (
+          {loading ? (
+            <div className="loading-state"><Icon name="clock" size={24} /><span>Loading requests...</span></div>
+          ) : filteredRequests.length > 0 ? (
             <div className="request-table-wrap">
               <table className="request-table">
-                <thead><tr><th>Contact</th><th>Service</th><th>Received</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
+                <thead><tr><th>Contact</th><th>Service</th><th>Received</th><th>Status</th><th>Quote</th><th><span className="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {filteredRequests.map((request) => (
                     <tr key={request.id}>
-                      <td><div className="contact-cell"><span className="contact-avatar">{request.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><b>{request.name}</b><small>{request.company} · {request.email}</small></span></div></td>
+                      <td><div className="contact-cell"><span className="contact-avatar">{request.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><b>{request.name}</b><small>{request.company} · {request.email}</small>{request.latestQuote && <small className="latest-quote-label">{request.latestQuote.quoteNumber} · {request.latestQuote.status}</small>}</span></div></td>
                       <td><span className="service-cell">{request.service}</span></td>
                       <td><span className="date-cell">{new Date(request.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span></td>
                       <td><label className={`status-select status-${request.status.toLowerCase()}`}><span className="sr-only">Status for {request.name}</span><select value={request.status} onChange={(event) => onStatusChange(request.id, event.target.value)}><option>New</option><option>Contacted</option><option>Scheduled</option></select></label></td>
+                      <td>{request.status === "Contacted" ? <button className="quote-row-action" title={`Create quote for ${request.name}`} aria-label={`Create quote for ${request.name}`} onClick={() => onCreateQuote(request)}><Icon name="quote" size={16} /><span>{request.latestQuote ? "New quote" : "Create quote"}</span></button> : <span className="quote-unavailable">Mark contacted first</span>}</td>
                       <td><div className="row-actions"><button title={`Edit ${request.name}`} aria-label={`Edit ${request.name}`} onClick={() => onEdit(request)}><Icon name="edit" size={16} /></button><button title={`Delete ${request.name}`} aria-label={`Delete ${request.name}`} onClick={() => onDelete(request.id)}><Icon name="trash" size={16} /></button></div></td>
                     </tr>
                   ))}
@@ -493,7 +1060,7 @@ function RequestsPage({ requests, onCreate, onEdit, onDelete, onStatusChange }) 
             <div className="empty-state"><span className="empty-icon"><Icon name="mail" size={24} /></span><h3>{requests.length ? "No requests match your search" : "Your inbox is ready"}</h3><p>{requests.length ? "Try a different search or status filter." : "New consultation requests will show up here. Add one to get started."}</p>{!requests.length && <button className="button button-green" onClick={onCreate}><Icon name="plus" size={17} /> Add your first request</button>}</div>
           )}
         </section>
-        <div className="dashboard-footnote"><Icon name="lock" size={15} /> Demo data is saved in this browser only. Connect a backend before using real client information.</div>
+        <div className="dashboard-footnote"><Icon name="lock" size={15} /> Requests are stored securely by the API. Administrator sign-in is required for inbox changes.</div>
       </div>
     </main>
   );
@@ -503,15 +1070,18 @@ function StatCard({ label, value, icon, tone }) {
   return <article className="stat-card"><span className={`stat-icon ${tone}`}><Icon name={icon} size={19} /></span><div><span>{label}</span><strong>{value}</strong></div><span className="stat-trend"><Icon name="chart" size={15} /></span></article>;
 }
 
-function RequestModal({ request, onClose, onSave }) {
+function RequestModal({ request, client, onClose, onSave }) {
   const [form, setForm] = useState({
-    name: request?.name || "",
-    company: request?.company || "",
-    email: request?.email || "",
+    name: request?.name || client?.name || "",
+    company: request?.company || client?.company || "",
+    email: request?.email || client?.email || "",
     service: request?.service || "Security assessment",
     message: request?.message || "",
+    scheduledDate: getOfficeToday(),
+    scheduledTime: "09:00",
   });
   const [error, setError] = useState("");
+  const isClientBooking = Boolean(client && !request);
 
   function handleSubmit(event) {
     event.preventDefault();
@@ -519,12 +1089,32 @@ function RequestModal({ request, onClose, onSave }) {
       setError("Please complete your name, company, and email.");
       return;
     }
+    if (isClientBooking) {
+      if (!form.scheduledDate || form.scheduledDate < getOfficeToday()) {
+        setError("Choose a date that is today or later.");
+        return;
+      }
+      if (!isOfficeWeekday(form.scheduledDate)) {
+        setError("Appointments are available Monday through Saturday only.");
+        return;
+      }
+      const selectedAt = new Date(`${form.scheduledDate}T${form.scheduledTime}:00+08:00`);
+      if (selectedAt.getTime() <= Date.now()) {
+        setError("Choose an appointment time in the future.");
+        return;
+      }
+    }
+    setError("");
+    const { scheduledDate, scheduledTime, ...requestFields } = form;
     onSave({
-      ...form,
+      ...requestFields,
       name: form.name.trim(),
       company: form.company.trim(),
       email: form.email.trim(),
       message: form.message.trim(),
+      ...(isClientBooking && {
+        scheduledAt: new Date(`${scheduledDate}T${scheduledTime}:00+08:00`).toISOString(),
+      }),
     });
   }
 
@@ -533,15 +1123,189 @@ function RequestModal({ request, onClose, onSave }) {
       <section className="request-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div className="modal-header"><span className="modal-mark"><Icon name="shield" size={21} /></span><button className="modal-close" onClick={onClose} aria-label="Close dialog"><Icon name="close" size={19} /></button></div>
         <h2 id="modal-title">{request ? "Edit request" : "Let's start a conversation."}</h2>
-        <p className="modal-description">{request ? "Update the contact details for this consultation request." : "Tell us a little about your business. We'll get back to you to find a time to talk."}</p>
+        <p className="modal-description">{request ? "Update the contact details for this consultation request." : isClientBooking ? "Review your contact details and choose an office appointment." : "Tell us a little about your business. We'll get back to you to find a time to talk."}</p>
         <form onSubmit={handleSubmit}>
-          <div className="form-row"><label>Your name<input autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Jamie Taylor" /></label><label>Company<input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} placeholder="Your business" /></label></div>
-          <label>Email address<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
+          <div className="form-row"><label>Your name<input autoFocus required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Jamie Taylor" /></label><label>Company<input required value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} placeholder="Your business" /></label></div>
+          <label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
+          {isClientBooking && (
+            <div className="appointment-fields">
+              <label>Appointment date<input required type="date" min={getOfficeToday()} value={form.scheduledDate} onChange={(event) => setForm({ ...form, scheduledDate: event.target.value })} /></label>
+              <label>Available time
+                <select required value={form.scheduledTime} onChange={(event) => setForm({ ...form, scheduledTime: event.target.value })}>
+                  {APPOINTMENT_TIMES.map((time) => {
+                    const timeIsPast = form.scheduledDate === getOfficeToday() &&
+                      new Date(`${form.scheduledDate}T${time}:00+08:00`).getTime() <= Date.now();
+                    return <option key={time} value={time} disabled={timeIsPast}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: OFFICE_TIME_ZONE }).format(new Date(`${form.scheduledDate}T${time}:00+08:00`))}</option>;
+                  })}
+                </select>
+              </label>
+              <p className="appointment-hours">Office hours: Monday–Saturday, 9:00 AM–4:00 PM (Asia/Manila). Appointments are one hour.</p>
+            </div>
+          )}
           <label>What can we help with?<select value={form.service} onChange={(event) => setForm({ ...form, service: event.target.value })}><option>Security assessment</option><option>Team awareness</option><option>Incident readiness</option><option>Not sure yet</option></select></label>
           <label>Anything else we should know? <span className="optional">(optional)</span><textarea rows="3" value={form.message} onChange={(event) => setForm({ ...form, message: event.target.value })} placeholder="A little context helps us make our first conversation useful." /></label>
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="button button-green modal-submit" type="submit">{request ? "Save changes" : "Request a consultation"} <Icon name="arrow" size={17} /></button>
           <p className="privacy-note"><Icon name="lock" size={13} /> Your details stay between us.</p>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function QuoteModal({ request, onClose, onSave }) {
+  const [employees, setEmployees] = useState("");
+  const [devices, setDevices] = useState("");
+  const [industry, setIndustry] = useState("");
+  const [currency, setCurrency] = useState("");
+  const [validUntil, setValidUntil] = useState(getDefaultValidUntil);
+  const [taxRate, setTaxRate] = useState("0");
+  const [discountRate, setDiscountRate] = useState("0");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const [checklist, setChecklist] = useState(() => Object.fromEntries(CHECKLIST_ITEMS.map(({ code }) => [code, ""])));
+  const [selections, setSelections] = useState(() => Object.fromEntries(RATE_CARD.map(({ code }) => [
+    code,
+    { phase: "", quantity: 1 },
+  ])));
+  const completedChecklist = CHECKLIST_ITEMS.every(({ code }) => checklist[code]);
+  const phase1Items = RATE_CARD.filter(({ code }) => selections[code].phase === "phase1");
+  const phase2Items = RATE_CARD.filter(({ code }) => selections[code].phase === "phase2");
+  const phase1Subtotal = phase1Items.reduce((sum, service) => sum + service.price * 100 * Number(selections[service.code].quantity || 0), 0);
+  const discountAmount = Math.round(phase1Subtotal * Number(discountRate || 0) / 100);
+  const taxAmount = Math.round((phase1Subtotal - discountAmount) * Number(taxRate || 0) / 100);
+  const phase1Total = phase1Subtotal - discountAmount + taxAmount;
+  const phase2Total = phase2Items.reduce((sum, service) => sum + service.price * 100 * Number(selections[service.code].quantity || 0), 0);
+
+  function applyRecommendations() {
+    if (!completedChecklist) {
+      setError("Record a response for every checklist item before applying recommendations.");
+      return;
+    }
+    const recommendations = recommendQuoteItems(checklist);
+    setSelections((current) => Object.fromEntries(RATE_CARD.map((service) => {
+      const phase = recommendations.phase1.includes(service.code)
+        ? "phase1"
+        : recommendations.phase2.includes(service.code)
+          ? "phase2"
+          : "";
+      const quantity = service.unit === "user"
+        ? Math.max(1, Number(employees) || 1)
+        : service.unit === "device"
+          ? Math.max(1, Number(devices) || 1)
+          : current[service.code].quantity;
+      return [service.code, { phase, quantity }];
+    })));
+    setError("");
+  }
+
+  function updateSelection(code, field, value) {
+    setSelections((current) => ({
+      ...current,
+      [code]: { ...current[code], [field]: value },
+    }));
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    if (!completedChecklist) {
+      setError("Complete all checklist responses before sending the quote.");
+      return;
+    }
+    if (!phase1Items.length) {
+      setError("Select at least one Phase 1 service for the quote total.");
+      return;
+    }
+    if (!employees || !devices || !industry.trim() || !currency.trim()) {
+      setError("Enter the employee count, device count, industry, and currency.");
+      return;
+    }
+    setError("");
+    onSave({
+      employees: Number(employees),
+      devices: Number(devices),
+      industry: industry.trim(),
+      currency: currency.trim().toUpperCase(),
+      validUntil,
+      taxRate: Number(taxRate),
+      discountRate: Number(discountRate),
+      checklist,
+      lineItems: phase1Items.map(({ code }) => ({ code, quantity: Number(selections[code].quantity) })),
+      phase2Items: phase2Items.map(({ code }) => ({ code, quantity: Number(selections[code].quantity) })),
+      notes: notes.trim(),
+    });
+  }
+
+  function formattedRate(price) {
+    return /^[A-Za-z]{3}$/.test(currency.trim())
+      ? formatQuoteMoney(price * 100, currency.trim().toUpperCase())
+      : price.toFixed(2);
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="request-modal quote-modal" role="dialog" aria-modal="true" aria-labelledby="quote-modal-title">
+        <div className="modal-header">
+          <span className="modal-mark"><Icon name="quote" size={21} /></span>
+          <button className="modal-close" onClick={onClose} aria-label="Close dialog"><Icon name="close" size={19} /></button>
+        </div>
+        <h2 id="quote-modal-title">Prepare a service quote</h2>
+        <p className="modal-description">For {request.name} at {request.company}. Checklist gaps determine priority and service recommendations; prices are fixed to the rate card.</p>
+        <form onSubmit={handleSubmit}>
+          <div className="quote-form-grid">
+            <label>Employees<input required type="number" min="1" max="100000" step="1" value={employees} onChange={(event) => {
+              const nextValue = event.target.value;
+              setEmployees(nextValue);
+              updateSelection("SA-05", "quantity", Math.max(1, Number(nextValue) || 1));
+            }} /></label>
+            <label>Devices<input required type="number" min="1" max="100000" step="1" value={devices} onChange={(event) => {
+              const nextValue = event.target.value;
+              setDevices(nextValue);
+              updateSelection("SA-02", "quantity", Math.max(1, Number(nextValue) || 1));
+            }} /></label>
+            <label>Industry<input required maxLength="100" value={industry} onChange={(event) => setIndustry(event.target.value)} /></label>
+            <label>Currency code<input required maxLength="3" pattern="[A-Za-z]{3}" placeholder="PHP" value={currency} onChange={(event) => setCurrency(event.target.value.toUpperCase())} /></label>
+            <label>Valid until<input required type="date" min={getOfficeToday()} value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></label>
+            <label>Tax %<input required type="number" min="0" max="100" step="0.01" value={taxRate} onChange={(event) => setTaxRate(event.target.value)} /></label>
+            <label>Discount %<input required type="number" min="0" max="100" step="0.01" value={discountRate} onChange={(event) => setDiscountRate(event.target.value)} /></label>
+          </div>
+
+          <fieldset className="quote-checklist">
+            <legend>Security checklist</legend>
+            <p>Mark every control Y (yes), P (partial), N (no), or U (unsure). Unsure controls recommend a Security assessment.</p>
+            {CHECKLIST_ITEMS.map((item) => (
+              <label className="quote-checklist-row" key={item.code}>
+                <span><b>{item.code}</b><span>{item.label}</span><small>{getChecklistPriority(item.code, checklist[item.code]) || ""}</small></span>
+                <select required aria-label={`${item.code}: ${item.label}`} value={checklist[item.code]} onChange={(event) => setChecklist((current) => ({ ...current, [item.code]: event.target.value }))}>
+                  <option value="">Select</option><option value="Y">Y — Yes</option><option value="P">P — Partial</option><option value="N">N — No</option><option value="U">U — Unsure</option>
+                </select>
+              </label>
+            ))}
+          </fieldset>
+          <button type="button" className="button button-light quote-recommend-button" onClick={applyRecommendations}>Apply checklist recommendations</button>
+          <div className="quote-services">
+            <h3>Services and rate card</h3>
+            <p>Use Phase 1 for the quoted total. Phase 2 is optional and priced separately.</p>
+            <div className="quote-service-list">
+              {RATE_CARD.map((service) => (
+                <div className="quote-service-row" key={service.code}>
+                  <div className="quote-service-name"><b>{service.code}</b><span>{service.service}</span><small>{formattedRate(service.price)} / {service.unit}</small></div>
+                  <label>Qty<input aria-label={`${service.code} quantity`} type="number" min="1" max="10000" step="1" value={selections[service.code].quantity} disabled={!selections[service.code].phase || service.unit === "user" || service.unit === "device"} onChange={(event) => updateSelection(service.code, "quantity", event.target.value)} /></label>
+                  <label>Phase<select aria-label={`${service.code} phase`} value={selections[service.code].phase} onChange={(event) => updateSelection(service.code, "phase", event.target.value)}><option value="">Not included</option><option value="phase1">Phase 1</option><option value="phase2">Phase 2 optional</option></select></label>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="quote-preview">
+            <div><span>Phase 1 subtotal</span><b>{formattedRate(phase1Subtotal / 100)}</b></div>
+            <div><span>Discount</span><b>-{formattedRate(discountAmount / 100)}</b></div>
+            <div><span>Tax</span><b>{formattedRate(taxAmount / 100)}</b></div>
+            <div className="quote-preview-total"><span>Phase 1 total</span><b>{formattedRate(phase1Total / 100)}</b></div>
+            {phase2Total > 0 && <div><span>Optional Phase 2 (not included)</span><b>{formattedRate(phase2Total / 100)}</b></div>}
+          </div>
+          <label>Scope notes<textarea rows="3" maxLength="4000" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add assumptions, exclusions, or context for consultant hours." /></label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="button button-green modal-submit" type="submit">Send quote to client <Icon name="arrow" size={17} /></button>
         </form>
       </section>
     </div>
