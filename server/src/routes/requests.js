@@ -9,6 +9,7 @@ import { findOrCreateUser } from "../services/users.js";
 import { validateAppointment, validateRequest } from "../validation.js";
 import { hasScheduledAppointmentConflict } from "../services/appointment-availability.js";
 import { requireClient } from "../middleware/client-auth.js";
+import { sendBookingEmails } from "../services/booking-email.js";
 import appointmentsRouter from "./appointments.js";
 import followUpNotesRouter from "./follow-up-notes.js";
 import requestQuotesRouter from "./request-quotes.js";
@@ -78,18 +79,18 @@ router.post("/client", submissionLimit, requireClient, async (req, res, next) =>
     }
 
     let request;
+    let appointment;
     try {
       request = await ConsultationRequest.create({
         ...requestValidation.value,
         userId: req.client._id,
         status: "Scheduled",
       });
-      const appointment = await Appointment.create({
+      appointment = await Appointment.create({
         ...appointmentValidation.value,
         consultationRequestId: request._id,
         bookedBy: req.client._id,
       });
-      return res.status(201).json({ request, appointment });
     } catch (error) {
       if (request) {
         try {
@@ -103,6 +104,9 @@ router.post("/client", submissionLimit, requireClient, async (req, res, next) =>
       }
       return next(error);
     }
+
+    const emailDelivery = await sendBookingEmails(req.app.locals.config.email, request, appointment);
+    return res.status(201).json({ request, appointment, emailDelivery });
   } catch (error) {
     return next(error);
   }

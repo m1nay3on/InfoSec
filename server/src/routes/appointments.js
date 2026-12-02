@@ -5,6 +5,7 @@ import ConsultationRequest from "../models/ConsultationRequest.js";
 import { requireAdmin } from "../middleware/admin-auth.js";
 import { validateAppointment } from "../validation.js";
 import { hasScheduledAppointmentConflict } from "../services/appointment-availability.js";
+import { sendBookingEmails } from "../services/booking-email.js";
 
 const router = Router({ mergeParams: true });
 router.use(requireAdmin);
@@ -13,7 +14,7 @@ async function findConsultationRequest(requestId) {
   if (!mongoose.isValidObjectId(requestId)) {
     return null;
   }
-  return ConsultationRequest.findById(requestId).select("_id");
+  return ConsultationRequest.findById(requestId);
 }
 
 router.get("/", async (req, res, next) => {
@@ -36,7 +37,8 @@ router.post("/", async (req, res, next) => {
   }
 
   try {
-    if (!(await findConsultationRequest(req.params.requestId))) {
+    const request = await findConsultationRequest(req.params.requestId);
+    if (!request) {
       return res.status(404).json({ error: "Consultation request not found." });
     }
     const scheduledAt = validation.value.scheduledAt;
@@ -51,7 +53,10 @@ router.post("/", async (req, res, next) => {
         consultationRequestId: req.params.requestId,
         createdBy: req.admin._id,
       });
-      return res.status(201).json({ appointment });
+      const emailDelivery = appointment.status === "Scheduled"
+        ? await sendBookingEmails(req.app.locals.config.email, request, appointment)
+        : null;
+      return res.status(201).json({ appointment, emailDelivery });
     } catch (error) {
       if (error.code === 11000) {
         return res.status(409).json({ error: "That appointment time overlaps an existing booking." });

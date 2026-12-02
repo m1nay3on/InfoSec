@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { CHECKLIST_ITEMS, RATE_CARD, getChecklistPriority, recommendQuoteItems } from "../../shared/quote-catalog.mjs";
 
-const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:3001/api").replace(/\/$/, "");
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:3000/api").replace(/\/$/, "");
 const OFFICE_TIME_ZONE = "Asia/Manila";
 function getOfficeToday() {
   const dateParts = new Intl.DateTimeFormat("en-CA", {
@@ -380,7 +380,15 @@ function App() {
             { ...normalizeRequest(data.request), appointments: [data.appointment] },
             ...current,
           ]);
-          setNotice("Your consultation request and appointment are confirmed.");
+          const delivery = data.emailDelivery || { client: "not_configured", admin: "not_configured" };
+          const emailProblems = Object.entries(delivery)
+            .filter(([, status]) => status !== "sent")
+            .map(([audience, status]) => status === "not_configured"
+              ? `${audience} email is not configured`
+              : `${audience} email could not be sent`);
+          setNotice(emailProblems.length
+            ? `Your appointment is confirmed, but ${emailProblems.join(" and ")}.`
+            : "Your appointment is confirmed. Confirmation emails were sent to you and SecureStart.");
         } else {
           setRequests((current) => [normalizeRequest(data.request), ...current]);
           setNotice("Thanks! Your request has been received.");

@@ -13,6 +13,12 @@ Copy-Item .env.example .env
 
 Set a private, random `JWT_SECRET` of at least 32 characters in `.env`. The example Mongo URI uses the database name `securestart`; MongoDB creates the database and collections when the first record is saved. Set `MONGODB_URI` to your own MongoDB connection string to use a hosted instance.
 
+### Booking confirmation email
+
+Client and admin booking emails use Gmail SMTP. Enable 2-Step Verification on the sender's Google account, create a Google App Password, and set `SMTP_PASSWORD` in `server/.env` to that app password (not the Gmail account password). The defaults in `.env.example` use `smtp.gmail.com` on port `465` with TLS. `SMTP_USER` and `SMTP_FROM_EMAIL` should be the authenticated Gmail address; `ADMIN_NOTIFICATION_EMAIL` defaults to the sender address. Do not commit `.env` or share the app password.
+
+When SMTP credentials are absent, bookings still save and the API reports that email is not configured. If delivery fails, the booking remains confirmed and the client sees a notice; the server logs the failed recipient role. Booking emails include a responsive, table-based HTML layout and a plain-text alternative, with appointment time shown in Asia/Manila.
+
 Initialize the required collections and indexes at any time with:
 
 ```powershell
